@@ -1,0 +1,113 @@
+import type pg from 'pg'
+import { pool, withTenant } from './db.ts'
+import { es, INDEX } from './es.ts'
+import { encode, fieldKey } from './filter.ts'
+import { loadModel, localized, NO_LOCALE, type Model, type Value } from './model.ts'
+
+type Row = { id: number; document_type_id: number; version: number; locale_id: number | null; values: Record<string, Value> | null }
+type Doc = { tenant_id: number; product_id: number; type_id: number; version: number; f: Record<string, string> }
+
+export function toDocument(model: Model, tenantId: number, p: Row, values: Map<number, Record<string, Value>>): Doc {
+  const f: Record<string, string> = {}
+  for (const [key, v] of Object.entries(values.get(NO_LOCALE) ?? {})) {
+    const a = model.attributes.get(Number(key))
+    if (a?.filterable && !a.localizable) f[fieldKey(a.id)] = encode(a, v)
+  }
+  const translated = new Set<number>()
+  for (const [localeId, record] of values) {
+    if (localeId !== NO_LOCALE) for (const key of Object.keys(record)) translated.add(Number(key))
+  }
+  for (const id of translated) {
+    const a = model.attributes.get(id)
+    if (!a?.filterable || !a.localizable) continue
+    for (const localeId of model.locales.keys()) {
+      const v = localized(model, values, id, localeId)
+      if (v !== undefined) f[fieldKey(id, localeId)] = encode(a, v)
+    }
+  }
+  return { tenant_id: tenantId, product_id: p.id, type_id: p.document_type_id, version: p.version, f }
+}
+
+async function documents(c: pg.ClientBase, model: Model, tenantId: number, ids: number[]): Promise<Doc[]> {
+  const { rows } = await c.query<Row>(
+    `SELECT p.id, p.document_type_id, p.version, v.locale_id, v.values
+     FROM product p LEFT JOIN product_values v ON v.product_id = p.id
+     WHERE p.id = ANY($1::bigint[]) ORDER BY p.id`, [ids])
+  const docs: Doc[] = []
+  let current: Row | undefined
+  let values = new Map<number, Record<string, Value>>()
+  const flush = () => { if (current) docs.push(toDocument(model, tenantId, current, values)) }
+  for (const r of rows) {
+    if (r.id !== current?.id) { flush(); current = r; values = new Map() }
+    if (r.locale_id !== null) values.set(r.locale_id, r.values!)
+  }
+  flush()
+  return docs
+}
+
+async function bulk(lines: object[]): Promise<void> {
+  if (!lines.length) return
+  const r = await es('POST', `/${INDEX}/_bulk`, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  // 409 : une version plus récente est déjà indexée. 404 : suppression d'un produit jamais indexé.
+  const bad = r.items.map((i: any) => i.index ?? i.delete).find((i: any) => i.status >= 300 && i.status !== 409 && i.status !== 404)
+  if (bad) throw new Error(`indexation refusée : ${JSON.stringify(bad).slice(0, 500)}`)
+}
+
+const put = (d: Doc) => [{ index: { _id: String(d.product_id), version: d.version, version_type: 'external_gte' } }, d]
+
+/** Reconstruit l'index d'un client depuis PostgreSQL. */
+export async function reindex(tenantId: number, workers = 3, batch = 1000): Promise<number> {
+  const model = await withTenant(tenantId, loadModel)
+  const bounds = await withTenant(tenantId, async (c) =>
+    (await c.query<{ min: number | null; max: number }>('SELECT min(id), max(id) FROM product')).rows[0]!)
+  if (bounds.min === null) return 0
+  let next = bounds.min
+  let count = 0
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (next <= bounds.max) {
+      const from = next
+      next += batch
+      const ids = Array.from({ length: batch }, (_, i) => from + i)
+      const docs = await withTenant(tenantId, (c) => documents(c, model, tenantId, ids))
+      await bulk(docs.flatMap(put))
+      count += docs.length
+    }
+  }))
+  await es('POST', `/${INDEX}/_refresh`)
+  return count
+}
+
+/** Traite l'outbox d'un client jusqu'au repère donné. Relançable : une entrée n'est effacée qu'après indexation. */
+export async function drainOutbox(tenantId: number, upTo = Number.MAX_SAFE_INTEGER, timeoutMs = 60_000): Promise<number> {
+  const model = await withTenant(tenantId, loadModel)
+  const deadline = Date.now() + timeoutMs
+  let done = 0
+  for (;;) {
+    const taken = await withTenant(tenantId, async (c) => {
+      const { rows } = await c.query<{ id: number; product_id: number }>(
+        'SELECT id, product_id FROM outbox WHERE id <= $1 ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED', [upTo])
+      if (!rows.length) return 0
+      const ids = [...new Set(rows.map((r) => r.product_id))]
+      const docs = await documents(c, model, tenantId, ids)
+      const found = new Set(docs.map((d) => d.product_id))
+      await bulk([
+        ...docs.flatMap(put),
+        ...ids.filter((id) => !found.has(id)).map((id) => ({ delete: { _id: String(id) } }))
+      ])
+      await c.query('DELETE FROM outbox WHERE id = ANY($1::bigint[])', [rows.map((r) => r.id)])
+      return rows.length
+    })
+    done += taken
+    if (taken) continue
+    // Rien à prendre : soit tout est traité, soit un autre indexeur détient encore des entrées.
+    const left = await withTenant(tenantId, async (c) =>
+      (await c.query('SELECT 1 FROM outbox WHERE id <= $1 LIMIT 1', [upTo])).rowCount)
+    if (!left) break
+    if (Date.now() > deadline) throw new Error("l'index n'a pas rattrapé son retard à temps")
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  await es('POST', `/${INDEX}/_refresh`)
+  return done
+}
+
+export const closePool = () => pool.end()

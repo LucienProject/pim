@@ -1,0 +1,347 @@
+import { createWriteStream } from 'node:fs'
+import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type pg from 'pg'
+import yazl from 'yazl'
+import { withTenant } from './db.ts'
+import { es, INDEX, searchAll } from './es.ts'
+import { compile, type Filter } from './filter.ts'
+import { drainOutbox } from './indexer.ts'
+import { loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
+
+export type ExportOptions = {
+  channel: string
+  out: string
+  format?: 'jsonl' | 'csv'
+  /** Codes ; par défaut toutes les langues et tous les attributs du type. */
+  locales?: string[]
+  attributes?: string[]
+  /** Nombre de photos conservées par canal, pour le différentiel. */
+  keep?: number
+  log?: (message: string) => void
+}
+
+export type Report = {
+  runId: number
+  nodes: number
+  memberships: number
+  products: number
+  /** Produits trouvés par un filtre mais modifiés entre la photo PostgreSQL et la vue Elasticsearch. */
+  changedDuringExport: number
+  delta: { added: number; removed: number; modified: number } | null
+  seconds: Record<string, number>
+  bytes: number
+}
+
+type Node = { node_id: number; code: string; path: string; mode: 'manual' | 'dynamic'; filter: Filter | null }
+
+const BATCH = 1000
+/** Affectations directes, comme dans la base pour les nœuds manuels. */
+export const MAX_NODE_PRODUCTS = 1000
+const NODES_PER_SEARCH = 25
+
+export function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  const s = String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
+}
+const csvLine = (cells: unknown[]) => cells.map(csvCell).join(',') + '\r\n'
+const BOM = '\uFEFF'
+
+export async function exportChannel(tenantId: number, o: ExportOptions): Promise<Report> {
+  const log = o.log ?? (() => {})
+  const { runId, channelId } = await withTenant(tenantId, async (c) => {
+    const { rows: [ch] } = await c.query<{ id: number }>('SELECT id FROM channel WHERE code = $1', [o.channel])
+    if (!ch) throw new Error(`canal « ${o.channel} » introuvable`)
+    const { rows: [run] } = await c.query<{ id: number }>(
+      'INSERT INTO export_run (tenant_id, channel_id) VALUES ($1, $2) RETURNING id', [tenantId, ch.id])
+    return { runId: run!.id, channelId: ch.id }
+  })
+  const partial = `${o.out}.partial`
+  try {
+    await mkdir(dirname(o.out), { recursive: true })
+    // Une seule transaction figée : arbre, affectations et valeurs viennent du même instant.
+    const report = await withTenant(tenantId, async (c) => {
+      const seconds: Record<string, number> = {}
+      const timed = async <T>(name: string, f: () => Promise<T>): Promise<T> => {
+        const t = performance.now()
+        const r = await f()
+        seconds[name] = Math.round((performance.now() - t) / 100) / 10
+        log(`${name} : ${seconds[name]} s`)
+        return r
+      }
+      const model = await loadModel(c)
+      const selection = select(model, o)
+      const nodes = await freezeTree(c, tenantId, runId, channelId)
+      const queries = compileAll(model, tenantId, nodes)
+      const snapshot = await timed('photo', () => freezeProducts(c, tenantId, runId, nodes, queries))
+      const previous = (await c.query<{ id: number }>(
+        `SELECT id FROM export_run WHERE channel_id = $1 AND status = 'done' ORDER BY id DESC LIMIT 1`, [channelId])).rows[0]?.id
+      const delta = previous === undefined ? null : await countDelta(c, runId, previous)
+      await timed('fichier', () => writeZip(c, partial, runId, previous, model, selection, o.format ?? 'jsonl'))
+      return { runId, nodes: nodes.length, ...snapshot, delta, seconds, bytes: (await stat(partial)).size }
+    }, 'REPEATABLE READ')
+    await rename(partial, o.out)
+    await withTenant(tenantId, async (c) => {
+      await c.query(`UPDATE export_run SET status = 'done', finished_at = now(), report = $2 WHERE id = $1`, [runId, report])
+      await c.query(
+        `DELETE FROM export_run WHERE channel_id = $1 AND status = 'done' AND id NOT IN
+           (SELECT id FROM export_run WHERE channel_id = $1 AND status = 'done' ORDER BY id DESC LIMIT $2)`,
+        [channelId, o.keep ?? 3])
+    })
+    return report
+  } catch (e) {
+    await rm(partial, { force: true })
+    await withTenant(tenantId, (c) => c.query(
+      `UPDATE export_run SET status = 'failed', finished_at = now(), report = $2 WHERE id = $1`,
+      [runId, { error: (e as Error).message }]))
+    throw e
+  }
+}
+
+type Selection = { locales: Locale[]; attributes: Set<number> | null }
+
+function select(model: Model, o: ExportOptions): Selection {
+  const pick = <T extends { code: string }>(all: Iterable<T>, codes: string[], what: string): T[] => {
+    const byCode = new Map([...all].map((x) => [x.code, x]))
+    return codes.map((code) => {
+      const x = byCode.get(code)
+      if (!x) throw new Error(`${what} « ${code} » inconnu(e)`)
+      return x
+    })
+  }
+  return {
+    locales: o.locales ? pick(model.locales.values(), o.locales, 'langue') : [...model.locales.values()],
+    attributes: o.attributes ? new Set(pick(model.attributes.values(), o.attributes, 'attribut').map((a) => a.id)) : null
+  }
+}
+
+async function freezeTree(c: pg.ClientBase, tenantId: number, runId: number, channelId: number): Promise<Node[]> {
+  await c.query(
+    `WITH RECURSIVE tree AS (
+       SELECT n.*, n.code AS path, 0 AS depth, ARRAY[n.position, n.id] AS ord
+       FROM channel_node n WHERE channel_id = $3 AND parent_id IS NULL
+       UNION ALL
+       SELECT n.*, t.path || '/' || n.code, t.depth + 1, t.ord || ARRAY[n.position, n.id]
+       FROM channel_node n JOIN tree t ON n.parent_id = t.id AND n.tenant_id = t.tenant_id
+     )
+     INSERT INTO export_node (tenant_id, run_id, node_id, parent_id, code, path, depth, sort, position, labels, mode, filter)
+     SELECT $1, $2, id, parent_id, code, path, depth, row_number() OVER (ORDER BY ord), position, labels, mode, filter FROM tree`,
+    [tenantId, runId, channelId])
+  return (await c.query<Node>(
+    'SELECT node_id, code, path, mode, filter FROM export_node WHERE run_id = $1 ORDER BY sort', [runId])).rows
+}
+
+/** Refuse l'export si un filtre est cassé : un nœud vidé par erreur retirerait des produits du canal. */
+function compileAll(model: Model, tenantId: number, nodes: Node[]): Map<number, object> {
+  const queries = new Map<number, object>()
+  const errors: string[] = []
+  for (const n of nodes) {
+    if (n.mode !== 'dynamic') continue
+    try {
+      queries.set(n.node_id, { bool: { filter: [{ term: { tenant_id: tenantId } }, compile(model, n.filter!)] } })
+    } catch (e) {
+      errors.push(`${n.path} : ${(e as Error).message}`)
+    }
+  }
+  if (errors.length) throw new Error(`filtres invalides\n- ${errors.join('\n- ')}`)
+  return queries
+}
+
+async function freezeProducts(c: pg.ClientBase, tenantId: number, runId: number, nodes: Node[], queries: Map<number, object>) {
+  // Repère lu dans la transaction figée : tout ce qu'elle voit doit être indexé avant de chercher.
+  const watermark = (await c.query<{ id: number }>('SELECT coalesce(max(id), 0) AS id FROM outbox')).rows[0]!.id
+  await drainOutbox(tenantId, watermark)
+
+  let memberships = (await c.query(
+    `INSERT INTO export_membership (tenant_id, run_id, node_id, position, product_id)
+     SELECT $1, $2, n.node_id, row_number() OVER (PARTITION BY n.node_id ORDER BY p.position, p.product_id), p.product_id
+     FROM export_node n JOIN node_product p ON p.node_id = n.node_id WHERE n.run_id = $2 AND n.mode = 'manual'`,
+    [tenantId, runId])).rowCount!
+
+  const changed = new Set<number>()
+  const tooLarge: string[] = []
+  const dynamic = nodes.filter((n) => n.mode === 'dynamic')
+  const pit = (await es('POST', `/${INDEX}/_pit?keep_alive=10m`)).id as string
+  try {
+    for (let i = 0; i < dynamic.length; i += NODES_PER_SEARCH) {
+      const group = dynamic.slice(i, i + NODES_PER_SEARCH)
+      const results = await searchAll(pit, group.map((n) => queries.get(n.node_id)!), MAX_NODE_PRODUCTS)
+      const { rows } = await c.query<{ id: number; version: number }>('SELECT id, version FROM product WHERE id = ANY($1::bigint[])',
+        [[...new Set(results.flatMap((r) => r.items.map((h) => h.id)))]])
+      const frozen = new Map(rows.map((r) => [r.id, r.version]))
+      const nodeIds: number[] = []
+      const positions: number[] = []
+      const productIds: number[] = []
+      for (const [k, { total, items }] of results.entries()) {
+        if (total > MAX_NODE_PRODUCTS) tooLarge.push(`${group[k]!.path} : ${total} produits`)
+        let position = 0
+        for (const h of items) {
+          if (frozen.get(h.id) !== h.version) changed.add(h.id)
+          if (!frozen.has(h.id)) continue
+          nodeIds.push(group[k]!.node_id)
+          positions.push(++position)
+          productIds.push(h.id)
+        }
+      }
+      if (tooLarge.length) continue // l'export échouera : on finit seulement de recenser les nœuds en cause
+      memberships += (await c.query(
+        `INSERT INTO export_membership (tenant_id, run_id, node_id, position, product_id)
+         SELECT $1, $2, * FROM unnest($3::int[], $4::int[], $5::bigint[])`, [tenantId, runId, nodeIds, positions, productIds])).rowCount!
+    }
+  } finally {
+    await es('DELETE', '/_pit', { id: pit }).catch(() => {}) // expire de toute façon
+  }
+  // Jamais de troncature silencieuse : des produits disparaîtraient du canal sans que personne ne le voie.
+  if (tooLarge.length) throw new Error(`plus de ${MAX_NODE_PRODUCTS} produits dans une classification\n- ${tooLarge.join('\n- ')}`)
+
+  const products = (await c.query(
+    `INSERT INTO export_product (tenant_id, run_id, document_type_id, product_id, code, version)
+     SELECT $1, $2, document_type_id, id, code, version FROM product
+     WHERE id IN (SELECT product_id FROM export_membership WHERE run_id = $2)`, [tenantId, runId])).rowCount!
+  return { memberships, products, changedDuringExport: changed.size }
+}
+
+const DELTA = `
+  SELECT coalesce(n.code, o.code) AS code,
+         CASE WHEN o.product_id IS NULL THEN 'added' WHEN n.product_id IS NULL THEN 'removed' ELSE 'modified' END AS status
+  FROM (SELECT * FROM export_product WHERE run_id = $1) n
+  FULL JOIN (SELECT * FROM export_product WHERE run_id = $2) o USING (product_id)
+  WHERE n.version IS DISTINCT FROM o.version`
+
+async function countDelta(c: pg.ClientBase, runId: number, previous: number) {
+  const { rows } = await c.query<{ status: 'added' | 'removed' | 'modified'; n: number }>(
+    `SELECT status, count(*) AS n FROM (${DELTA}) d GROUP BY status`, [runId, previous])
+  return { added: 0, removed: 0, modified: 0, ...Object.fromEntries(rows.map((r) => [r.status, r.n])) }
+}
+
+async function* cursor<T extends pg.QueryResultRow>(c: pg.ClientBase, sql: string, params: unknown[]): AsyncGenerator<T[]> {
+  await c.query(`DECLARE export_cursor NO SCROLL CURSOR FOR ${sql}`, params)
+  for (;;) {
+    const { rows } = await c.query<T>('FETCH 5000 FROM export_cursor')
+    if (!rows.length) break
+    yield rows
+  }
+  await c.query('CLOSE export_cursor')
+}
+
+async function writeZip(
+  c: pg.ClientBase, path: string, runId: number, previous: number | undefined,
+  model: Model, selection: Selection, format: 'jsonl' | 'csv'
+): Promise<void> {
+  const zip = new yazl.ZipFile()
+  const output = zip.outputStream as Readable
+  // yazl ouvre les entrées l'une après l'autre : la connexion n'exécute qu'une lecture à la fois.
+  const add = (name: string, source: () => AsyncGenerator<string>) =>
+    zip.addReadStreamLazy(name, { compressionLevel: 1 }, (cb) => cb(null, Readable.from(source(), { objectMode: false })))
+  zip.on('error', (e) => output.destroy(e as Error))
+
+  add('arborescence.csv', () => treeFile(c, runId, model))
+  add('affectations.csv', () => membershipFile(c, runId))
+  const types = await c.query<{ id: number }>(
+    'SELECT DISTINCT document_type_id AS id FROM export_product WHERE run_id = $1 ORDER BY 1', [runId])
+  for (const { id } of types.rows) {
+    const { rows } = await c.query<{ attribute_id: number }>(
+      'SELECT attribute_id FROM document_type_attribute WHERE document_type_id = $1 ORDER BY position, attribute_id', [id])
+    const attributes = rows.map((r) => model.attributes.get(r.attribute_id)!)
+      .filter((a) => !selection.attributes || selection.attributes.has(a.id))
+    add(`produits_${model.types.get(id)!.code}.${format}`, () => productFile(c, runId, id, model, attributes, selection.locales, format))
+  }
+  if (previous !== undefined) add('differentiel.csv', () => deltaFile(c, runId, previous))
+  zip.end()
+  await pipeline(output, createWriteStream(path))
+}
+
+async function* treeFile(c: pg.ClientBase, runId: number, model: Model): AsyncGenerator<string> {
+  const { rows } = await c.query(
+    `SELECT n.*, p.code AS parent_code,
+            (SELECT count(*) FROM export_membership m WHERE m.run_id = n.run_id AND m.node_id = n.node_id) AS products
+     FROM export_node n LEFT JOIN export_node p ON p.run_id = n.run_id AND p.node_id = n.parent_id
+     WHERE n.run_id = $1 ORDER BY n.sort`, [runId])
+  const locales = [...model.locales.values()].filter((l) => rows.some((r) => r.labels[l.code] !== undefined))
+  yield BOM + csvLine(['node', 'parent', 'path', 'depth', 'position', 'mode', 'products', ...locales.map((l) => `label[${l.code}]`)])
+  for (const r of rows) {
+    yield csvLine([r.code, r.parent_code, r.path, r.depth, r.position, r.mode, r.products, ...locales.map((l) => r.labels[l.code])])
+  }
+}
+
+async function* membershipFile(c: pg.ClientBase, runId: number): AsyncGenerator<string> {
+  yield BOM + csvLine(['node', 'product', 'position', 'origin'])
+  const { rows: nodes } = await c.query<Node>('SELECT node_id, code, mode FROM export_node WHERE run_id = $1 ORDER BY sort', [runId])
+  for (const n of nodes) {
+    const sql = `SELECT p.code, m.position FROM export_membership m JOIN product p ON p.id = m.product_id
+                 WHERE m.run_id = $1 AND m.node_id = $2 ORDER BY m.position`
+    for await (const rows of cursor<{ code: string; position: number }>(c, sql, [runId, n.node_id])) {
+      yield rows.map((r) => csvLine([n.code, r.code, r.position, n.mode])).join('')
+    }
+  }
+}
+
+async function* deltaFile(c: pg.ClientBase, runId: number, previous: number): AsyncGenerator<string> {
+  yield BOM + csvLine(['product', 'status'])
+  for await (const rows of cursor<{ code: string; status: string }>(c, DELTA, [runId, previous])) {
+    yield rows.map((r) => csvLine([r.code, r.status])).join('')
+  }
+}
+
+async function* productFile(
+  c: pg.ClientBase, runId: number, typeId: number, model: Model, attributes: Attribute[], locales: Locale[], format: 'jsonl' | 'csv'
+): AsyncGenerator<string> {
+  const plain = attributes.filter((a) => !a.localizable)
+  const translated = attributes.filter((a) => a.localizable)
+  const byId = new Map(attributes.map((a) => [String(a.id), a]))
+  const needed = [...new Set([NO_LOCALE, ...locales.flatMap((l) => [l.id, l.fallback_id ?? l.id])])]
+
+  if (format === 'csv') {
+    yield BOM + csvLine(['code', ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`))])
+  }
+  let pending = readBatch(c, runId, typeId, 0, needed)
+  for (;;) {
+    const rows = await pending
+    if (!rows.length) return
+    // Le lot suivant est lu pendant la mise en forme de celui-ci.
+    pending = readBatch(c, runId, typeId, rows.at(-1)!.product_id, needed)
+    pending.catch(() => {}) // l'erreur est relancée par le await suivant
+    let chunk = ''
+    for (const r of rows) {
+      const { values } = r
+      const own = values.get(NO_LOCALE) ?? {}
+      if (format === 'csv') {
+        chunk += csvLine([r.code, ...plain.map((a) => own[a.id]),
+          ...translated.flatMap((a) => locales.map((l) => localized(model, values, a.id, l.id)))])
+      } else {
+        const out: Record<string, Value> = {}
+        for (const key in own) { const a = byId.get(key); if (a) out[a.code] = own[key]! }
+        const translations: Record<string, Record<string, Value>> = {}
+        for (const l of locales) {
+          const merged = { ...(l.fallback_id === null ? {} : values.get(l.fallback_id)), ...values.get(l.id) }
+          const t: Record<string, Value> = {}
+          for (const key in merged) { const a = byId.get(key); if (a) t[a.code] = merged[key]! }
+          if (Object.keys(t).length) translations[l.code] = t
+        }
+        chunk += JSON.stringify({ code: r.code, values: out, translations }) + '\n'
+      }
+      if (chunk.length > 1 << 20) { yield chunk; chunk = '' }
+    }
+    if (chunk) yield chunk
+  }
+}
+
+type ProductRow = { product_id: number; code: string; values: Map<number, Record<string, Value>> }
+
+async function readBatch(c: pg.ClientBase, runId: number, typeId: number, after: number, locales: number[]): Promise<ProductRow[]> {
+  const products = (await c.query<{ product_id: number; code: string }>(
+    `SELECT product_id, code FROM export_product
+     WHERE run_id = $1 AND document_type_id = $2 AND product_id > $3 ORDER BY product_id LIMIT ${BATCH}`,
+    [runId, typeId, after])).rows.map((r): ProductRow => ({ ...r, values: new Map() }))
+  if (!products.length) return products
+  const byId = new Map(products.map((p) => [p.product_id, p]))
+  // Une lecture groupée coûte moins d'accès disque qu'une sous-requête par produit.
+  const { rows } = await c.query<{ product_id: number; locale_id: number; values: Record<string, Value> }>(
+    'SELECT product_id, locale_id, values FROM product_values WHERE product_id = ANY($1::bigint[]) AND locale_id = ANY($2::smallint[])',
+    [[...byId.keys()], locales])
+  for (const r of rows) byId.get(r.product_id)!.values.set(r.locale_id, r.values)
+  return products
+}
