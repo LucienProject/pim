@@ -1,0 +1,23 @@
+-- Annuaire des clients, dans la base centrale. Rejouable : chaque instruction est idempotente.
+-- Chaque client a sa propre base (db/schema.sql) et son propre index Elasticsearch.
+CREATE SCHEMA IF NOT EXISTS catalog;
+
+CREATE TABLE IF NOT EXISTS catalog.tenant (
+  id           int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  -- Le code entre dans des noms de base et d'index : minuscules, chiffres et _ uniquement.
+  code         text NOT NULL UNIQUE CHECK (code ~ '^[a-z][a-z0-9_]{0,30}$'),
+  database     text NOT NULL UNIQUE,
+  search_index text NOT NULL UNIQUE,
+  -- 'provisioning' tant que base, schéma et index ne sont pas tous créés : un client inachevé n'est jamais servi.
+  status       text NOT NULL DEFAULT 'provisioning' CHECK (status IN ('provisioning', 'active')),
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+-- Rôle de l'application, commun à tout le serveur. Il ne possède rien et ne fait que lire l'annuaire.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pim_app') THEN
+    CREATE ROLE pim_app LOGIN PASSWORD 'pim_app';
+  END IF;
+END $$;
+GRANT USAGE ON SCHEMA catalog TO pim_app;
+GRANT SELECT ON catalog.tenant TO pim_app;

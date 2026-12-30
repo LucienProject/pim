@@ -1,12 +1,13 @@
 import { parseArgs } from 'node:util'
-import { resetSchema, withAdmin } from './db.ts'
-import { createIndex } from './es.ts'
 import { exportChannel } from './exporter.ts'
-import { closePool, drainOutbox, reindex } from './indexer.ts'
+import { drainOutbox, reindex } from './indexer.ts'
 import { seed } from './seed.ts'
+import { closeTenants, createTenant, dropTenant, openTenant } from './tenants.ts'
 
 const USAGE = `Usage : node src/cli.ts <commande>
-  seed    --products 10000 --locales 2 --extremes 10   efface la base du prototype et la remplit
+  create                                               crée un client vide (base et index)
+  drop                                                 supprime un client, sa base et son index
+  seed    --products 10000 --locales 2 --extremes 10   recrée le client et le remplit
   index                                                reconstruit l'index Elasticsearch
   drain                                                indexe les modifications en attente
   export  --channel web --out exports/web.zip [--format jsonl|csv] [--lang fr_FR,en_US] [--attributes name,color]
@@ -27,22 +28,18 @@ const int = (name: string, s: string, max: number) => {
   if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`--${name} : entier entre 0 et ${max} attendu`)
   return n
 }
-const tenant = async () => {
-  const id = await withAdmin(async (c) => (await c.query<{ id: number }>('SELECT id FROM tenant WHERE code = $1', [a.tenant])).rows[0]?.id)
-  if (id === undefined) throw new Error(`client « ${a.tenant} » introuvable`)
-  return id
-}
+const tenant = () => openTenant(a.tenant!)
 
 const start = performance.now()
 try {
   switch (command) {
     case 'seed': {
       const o = { tenant: a.tenant, products: int('products', a.products, 500_000), locales: int('locales', a.locales, 30), extremes: int('extremes', a.extremes, 1000) }
-      await resetSchema()
-      await createIndex()
       await seed(o, console.log)
       break
     }
+    case 'create': console.log(`client créé : ${(await createTenant(a.tenant!)).database}`); break
+    case 'drop': await dropTenant(a.tenant!); console.log(`client « ${a.tenant} » supprimé`); break
     case 'index': console.log(`${await reindex(await tenant())} produits indexés`); break
     case 'drain': console.log(`${await drainOutbox(await tenant())} modifications traitées`); break
     case 'export': {
@@ -62,5 +59,5 @@ try {
   console.error(`Erreur : ${(e as Error).message}`)
   process.exitCode = 1
 } finally {
-  await closePool()
+  await closeTenants()
 }

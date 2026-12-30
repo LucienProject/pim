@@ -1,5 +1,4 @@
 const ES = process.env.ES_URL ?? 'http://127.0.0.1:59200'
-export const INDEX = process.env.ES_INDEX ?? 'products'
 
 export async function es<T = any>(method: string, path: string, body?: object | string): Promise<T> {
   const r = await fetch(`${ES}${path}`, {
@@ -12,15 +11,15 @@ export async function es<T = any>(method: string, path: string, body?: object | 
   return JSON.parse(text) as T
 }
 
-export async function createIndex(): Promise<void> {
-  await es('DELETE', `/${INDEX}?ignore_unavailable=true`)
-  await es('PUT', `/${INDEX}`, {
+/** Un index par client : ses documents ne côtoient jamais ceux d'un autre. */
+export async function createIndex(index: string): Promise<void> {
+  await deleteIndex(index)
+  await es('PUT', `/${index}`, {
     settings: { number_of_shards: 1, number_of_replicas: 0, refresh_interval: '30s' },
     mappings: {
       dynamic: 'strict',
       _source: { enabled: false },
       properties: {
-        tenant_id: { type: 'integer' },
         product_id: { type: 'long' },
         type_id: { type: 'integer' },
         version: { type: 'integer' },
@@ -29,6 +28,10 @@ export async function createIndex(): Promise<void> {
       }
     }
   })
+}
+
+export async function deleteIndex(index: string): Promise<void> {
+  await es('DELETE', `/${index}?ignore_unavailable=true`)
 }
 
 export type Hits = { total: number; items: { id: number; version: number }[] }

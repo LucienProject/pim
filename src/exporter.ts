@@ -5,8 +5,8 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type pg from 'pg'
 import yazl from 'yazl'
-import { withTenant } from './db.ts'
-import { es, INDEX, searchAll } from './es.ts'
+import { withTenant, type Tenant } from './db.ts'
+import { es, searchAll } from './es.ts'
 import { compile, type Filter } from './filter.ts'
 import { drainOutbox } from './indexer.ts'
 import { loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
@@ -50,20 +50,20 @@ export function csvCell(v: unknown): string {
 const csvLine = (cells: unknown[]) => cells.map(csvCell).join(',') + '\r\n'
 const BOM = '\uFEFF'
 
-export async function exportChannel(tenantId: number, o: ExportOptions): Promise<Report> {
+export async function exportChannel(t: Tenant, o: ExportOptions): Promise<Report> {
   const log = o.log ?? (() => {})
-  const { runId, channelId } = await withTenant(tenantId, async (c) => {
+  const { runId, channelId } = await withTenant(t, async (c) => {
     const { rows: [ch] } = await c.query<{ id: number }>('SELECT id FROM channel WHERE code = $1', [o.channel])
     if (!ch) throw new Error(`canal « ${o.channel} » introuvable`)
     const { rows: [run] } = await c.query<{ id: number }>(
-      'INSERT INTO export_run (tenant_id, channel_id) VALUES ($1, $2) RETURNING id', [tenantId, ch.id])
+      'INSERT INTO export_run (channel_id) VALUES ($1) RETURNING id', [ch.id])
     return { runId: run!.id, channelId: ch.id }
   })
   const partial = `${o.out}.partial`
   try {
     await mkdir(dirname(o.out), { recursive: true })
     // Une seule transaction figée : arbre, affectations et valeurs viennent du même instant.
-    const report = await withTenant(tenantId, async (c) => {
+    const report = await withTenant(t, async (c) => {
       const seconds: Record<string, number> = {}
       const timed = async <T>(name: string, f: () => Promise<T>): Promise<T> => {
         const t = performance.now()
@@ -74,9 +74,9 @@ export async function exportChannel(tenantId: number, o: ExportOptions): Promise
       }
       const model = await loadModel(c)
       const selection = select(model, o)
-      const nodes = await freezeTree(c, tenantId, runId, channelId)
-      const queries = compileAll(model, tenantId, nodes)
-      const snapshot = await timed('photo', () => freezeProducts(c, tenantId, runId, nodes, queries))
+      const nodes = await freezeTree(c, runId, channelId)
+      const queries = compileAll(model, nodes)
+      const snapshot = await timed('photo', () => freezeProducts(c, t, runId, nodes, queries))
       const previous = (await c.query<{ id: number }>(
         `SELECT id FROM export_run WHERE channel_id = $1 AND status = 'done' ORDER BY id DESC LIMIT 1`, [channelId])).rows[0]?.id
       const delta = previous === undefined ? null : await countDelta(c, runId, previous)
@@ -84,7 +84,7 @@ export async function exportChannel(tenantId: number, o: ExportOptions): Promise
       return { runId, nodes: nodes.length, ...snapshot, delta, seconds, bytes: (await stat(partial)).size }
     }, 'REPEATABLE READ')
     await rename(partial, o.out)
-    await withTenant(tenantId, async (c) => {
+    await withTenant(t, async (c) => {
       await c.query(`UPDATE export_run SET status = 'done', finished_at = now(), report = $2 WHERE id = $1`, [runId, report])
       await c.query(
         `DELETE FROM export_run WHERE channel_id = $1 AND status = 'done' AND id NOT IN
@@ -94,7 +94,7 @@ export async function exportChannel(tenantId: number, o: ExportOptions): Promise
     return report
   } catch (e) {
     await rm(partial, { force: true })
-    await withTenant(tenantId, (c) => c.query(
+    await withTenant(t, (c) => c.query(
       `UPDATE export_run SET status = 'failed', finished_at = now(), report = $2 WHERE id = $1`,
       [runId, { error: (e as Error).message }]))
     throw e
@@ -118,30 +118,30 @@ function select(model: Model, o: ExportOptions): Selection {
   }
 }
 
-async function freezeTree(c: pg.ClientBase, tenantId: number, runId: number, channelId: number): Promise<Node[]> {
+async function freezeTree(c: pg.ClientBase, runId: number, channelId: number): Promise<Node[]> {
   await c.query(
     `WITH RECURSIVE tree AS (
        SELECT n.*, n.code AS path, 0 AS depth, ARRAY[n.position, n.id] AS ord
-       FROM channel_node n WHERE channel_id = $3 AND parent_id IS NULL
+       FROM channel_node n WHERE channel_id = $2 AND parent_id IS NULL
        UNION ALL
        SELECT n.*, t.path || '/' || n.code, t.depth + 1, t.ord || ARRAY[n.position, n.id]
-       FROM channel_node n JOIN tree t ON n.parent_id = t.id AND n.tenant_id = t.tenant_id
+       FROM channel_node n JOIN tree t ON n.parent_id = t.id
      )
-     INSERT INTO export_node (tenant_id, run_id, node_id, parent_id, code, path, depth, sort, position, labels, mode, filter)
-     SELECT $1, $2, id, parent_id, code, path, depth, row_number() OVER (ORDER BY ord), position, labels, mode, filter FROM tree`,
-    [tenantId, runId, channelId])
+     INSERT INTO export_node (run_id, node_id, parent_id, code, path, depth, sort, position, labels, mode, filter)
+     SELECT $1, id, parent_id, code, path, depth, row_number() OVER (ORDER BY ord), position, labels, mode, filter FROM tree`,
+    [runId, channelId])
   return (await c.query<Node>(
     'SELECT node_id, code, path, mode, filter FROM export_node WHERE run_id = $1 ORDER BY sort', [runId])).rows
 }
 
 /** Refuse l'export si un filtre est cassé : un nœud vidé par erreur retirerait des produits du canal. */
-function compileAll(model: Model, tenantId: number, nodes: Node[]): Map<number, object> {
+function compileAll(model: Model, nodes: Node[]): Map<number, object> {
   const queries = new Map<number, object>()
   const errors: string[] = []
   for (const n of nodes) {
     if (n.mode !== 'dynamic') continue
     try {
-      queries.set(n.node_id, { bool: { filter: [{ term: { tenant_id: tenantId } }, compile(model, n.filter!)] } })
+      queries.set(n.node_id, compile(model, n.filter!))
     } catch (e) {
       errors.push(`${n.path} : ${(e as Error).message}`)
     }
@@ -150,21 +150,21 @@ function compileAll(model: Model, tenantId: number, nodes: Node[]): Map<number, 
   return queries
 }
 
-async function freezeProducts(c: pg.ClientBase, tenantId: number, runId: number, nodes: Node[], queries: Map<number, object>) {
+async function freezeProducts(c: pg.ClientBase, t: Tenant, runId: number, nodes: Node[], queries: Map<number, object>) {
   // Repère lu dans la transaction figée : tout ce qu'elle voit doit être indexé avant de chercher.
   const watermark = (await c.query<{ id: number }>('SELECT coalesce(max(id), 0) AS id FROM outbox')).rows[0]!.id
-  await drainOutbox(tenantId, watermark)
+  await drainOutbox(t, watermark)
 
   let memberships = (await c.query(
-    `INSERT INTO export_membership (tenant_id, run_id, node_id, position, product_id)
-     SELECT $1, $2, n.node_id, row_number() OVER (PARTITION BY n.node_id ORDER BY p.position, p.product_id), p.product_id
-     FROM export_node n JOIN node_product p ON p.node_id = n.node_id WHERE n.run_id = $2 AND n.mode = 'manual'`,
-    [tenantId, runId])).rowCount!
+    `INSERT INTO export_membership (run_id, node_id, position, product_id)
+     SELECT $1, n.node_id, row_number() OVER (PARTITION BY n.node_id ORDER BY p.position, p.product_id), p.product_id
+     FROM export_node n JOIN node_product p ON p.node_id = n.node_id WHERE n.run_id = $1 AND n.mode = 'manual'`,
+    [runId])).rowCount!
 
   const changed = new Set<number>()
   const tooLarge: string[] = []
   const dynamic = nodes.filter((n) => n.mode === 'dynamic')
-  const pit = (await es('POST', `/${INDEX}/_pit?keep_alive=10m`)).id as string
+  const pit = (await es('POST', `/${t.index}/_pit?keep_alive=10m`)).id as string
   try {
     for (let i = 0; i < dynamic.length; i += NODES_PER_SEARCH) {
       const group = dynamic.slice(i, i + NODES_PER_SEARCH)
@@ -188,8 +188,8 @@ async function freezeProducts(c: pg.ClientBase, tenantId: number, runId: number,
       }
       if (tooLarge.length) continue // l'export échouera : on finit seulement de recenser les nœuds en cause
       memberships += (await c.query(
-        `INSERT INTO export_membership (tenant_id, run_id, node_id, position, product_id)
-         SELECT $1, $2, * FROM unnest($3::int[], $4::int[], $5::bigint[])`, [tenantId, runId, nodeIds, positions, productIds])).rowCount!
+        `INSERT INTO export_membership (run_id, node_id, position, product_id)
+         SELECT $1, * FROM unnest($2::int[], $3::int[], $4::bigint[])`, [runId, nodeIds, positions, productIds])).rowCount!
     }
   } finally {
     await es('DELETE', '/_pit', { id: pit }).catch(() => {}) // expire de toute façon
@@ -198,9 +198,9 @@ async function freezeProducts(c: pg.ClientBase, tenantId: number, runId: number,
   if (tooLarge.length) throw new Error(`plus de ${MAX_NODE_PRODUCTS} produits dans une classification\n- ${tooLarge.join('\n- ')}`)
 
   const products = (await c.query(
-    `INSERT INTO export_product (tenant_id, run_id, document_type_id, product_id, code, version)
-     SELECT $1, $2, document_type_id, id, code, version FROM product
-     WHERE id IN (SELECT product_id FROM export_membership WHERE run_id = $2)`, [tenantId, runId])).rowCount!
+    `INSERT INTO export_product (run_id, document_type_id, product_id, code, version)
+     SELECT $1, document_type_id, id, code, version FROM product
+     WHERE id IN (SELECT product_id FROM export_membership WHERE run_id = $1)`, [runId])).rowCount!
   return { memberships, products, changedDuringExport: changed.size }
 }
 

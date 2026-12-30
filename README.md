@@ -12,6 +12,21 @@ dynamiques s'exporte avec toute son arborescence.
 | Attributs par type de document | 2 000 | Base |
 | Langues | 30 | Base |
 
+## Un client, une base
+
+| Ressource | Nom | Contenu |
+|---|---|---|
+| Base d'annuaire | `pim` | Table `catalog.tenant` : code du client, base, index, statut |
+| Base du client | `pim_t_<code>` | Tout son catalogue ([db/schema.sql](db/schema.sql)), sans colonne `tenant_id` |
+| Index du client | `pim_<code>_products` | Ses produits filtrables |
+
+- **Création** ([src/tenants.ts](src/tenants.ts)) : ligne d'annuaire, base, schéma, index, puis statut
+  `active`. Un client inachevé n'est jamais servi, et `drop` sait le nettoyer.
+- **Connexion** : seul `pim_app` peut se connecter à une base client (`CONNECT` retiré à `PUBLIC`). Il
+  ne possède aucune table et ne peut que lire l'annuaire.
+- **Pools** : un pool de 6 connexions par client ouvert et par processus. Au-delà de quelques dizaines
+  de clients actifs, il faudra PgBouncer devant PostgreSQL.
+
 ## Démarrer
 
 Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans compilation.
@@ -19,12 +34,16 @@ Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans co
 ```bash
 npm install
 npm run up                                          # PostgreSQL (54329) et Elasticsearch (59200)
-npm test                                            # base et index séparés
-node src/cli.ts seed --products 10000 --locales 2   # efface puis remplit la base du prototype
+npm test                                            # annuaire, bases et index préfixés pimtest
+node src/cli.ts seed --products 10000 --locales 2   # supprime, recrée et remplit le client « demo »
 node src/cli.ts index
 node src/cli.ts export --out exports/web.zip
 node src/bench.ts                                   # temps de réponse unitaires
+node src/cli.ts create --tenant acme                # client vide : base pim_t_acme, index pim_acme_products
+node src/cli.ts drop --tenant acme                  # supprime sa base, son index et son entrée d'annuaire
 ```
+
+Toutes les commandes acceptent `--tenant <code>` (par défaut `demo`).
 
 `docker compose down -v` arrête les services et supprime les données.
 
@@ -54,14 +73,16 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   sous-nœuds. Un nœud dynamique qui le dépasse bloque l'export, avec la liste des nœuds en cause ;
   rien n'est tronqué en silence.
 - **Type d'un produit définitif** : le changer contournerait les compteurs par type.
-- **Row-Level Security** sur toutes les tables d'un client. L'application utilise `pim_app`, qui ne
-  possède aucune table ; sans client choisi, elle ne voit rien.
+- **Une base par client** plutôt qu'une base commune : isolation sans RLS, et sauvegarde,
+  restauration, déplacement ou suppression d'un client à part.
 
 ## Limites connues
 
 - Un produit modifié pendant la photo peut être mal affecté. Le rapport compte ceux qui ont été
   trouvés par un filtre (`changedDuringExport`), pas ceux qui viennent d'en sortir.
 - Un export interrompu repart de zéro.
+- Le schéma n'est appliqué qu'à la création d'un client : il manque un outil de migration qui fasse
+  évoluer toutes les bases clients et note la version de chacune dans l'annuaire.
 - Rendre un attribut filtrable ou changer une langue de repli demande une réindexation complète.
 - Seules les classifications de canal existent ; l'arborescence interne du PIM reste à modéliser.
 - La recherche plein texte, l'Excel à plat, l'API HTTP et l'interface ne sont pas faits.
@@ -69,7 +90,38 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 
 ## Mesures
 
-Relevées le 30 décembre 2026 sur un Mac 8 Go dont la mémoire était saturée : à lire comme des
+### Maximum : 500 000 produits × 30 langues
+
+Relevé le 30 décembre 2026 sur Linux (24 cœurs, 64 Go de RAM, SSD NVMe), avec les réglages de
+`docker-compose.yml` inchangés (PostgreSQL `shared_buffers=256MB`, Elasticsearch 768 Mo de tas),
+avec une base et un index dédiés au client mesuré.
+
+| | Résultat |
+|---|---|
+| Lignes de valeurs | 15,5 millions |
+| Taille de `product_values` | 14 Go |
+| Index Elasticsearch | 1,5 Go |
+| Génération des données | 106 s |
+| Indexation complète | 87 s (1 Go de mémoire au maximum) |
+| Export JSONL, tous les attributs, 2 langues | 70 s, dont 6 s de photo (515 Mo, 423 Mo de mémoire) |
+| Export CSV, 5 attributs, 2 langues, différentiel | 54 s, dont 6 s de photo (16 Mo) |
+| Contenu d'un nœud dynamique, médiane / p95 | 1,7 / 3,0 ms |
+| Lecture d'une fiche, 2 langues, médiane / p95 | 0,2 / 0,4 ms |
+| Modification d'une fiche, médiane / p95 | 6,0 / 11,2 ms |
+| 1 000 modifications réindexées | 0,5 s |
+
+Le canal exporté compte 1 211 nœuds et 501 354 affectations. Le différentiel détecte bien les
+1 000 produits modifiés entre les deux exports. Les temps sont les mêmes qu'avec l'ancienne base
+commune ; sans `tenant_id`, les tables sont un peu plus petites (`product_values` 15 → 14 Go).
+
+**À relativiser :** la machine garde en cache disque l'essentiel des 15 Go de valeurs, ce qui
+explique les lectures sous la milliseconde. Une base managée avec moins de RAM que de données
+sera plus lente sur les fiches peu consultées. Avec une base par client, un client au maximum
+représente environ 14 Go de valeurs : c'est ce volume qui dimensionne sa base.
+
+### Premières mesures (Mac 8 Go)
+
+Relevées le même jour sur un Mac 8 Go dont la mémoire était saturée : à lire comme des
 ordres de grandeur plutôt pessimistes.
 
 | | 500 000 produits × 2 langues | 100 000 produits × 30 langues |
@@ -86,8 +138,7 @@ ordres de grandeur plutôt pessimistes.
 Mémoire du processus d'export : 242 Mo au maximum. Le premier canal compte 1 211 nœuds, le second 31
 (mesuré avant l'ajout du plafond de 1 000 produits par classification).
 
-**Le maximum réel, 500 000 produits × 30 langues (15,5 millions de lignes), n'a pas été mesuré.** Prévoir
-environ 16 Go pour les valeurs, 40 Go libres au total, et une machine de 32 Go de RAM ou plus :
+Pour rejouer la mesure maximale (environ 16 Go pour les valeurs, 40 Go libres au total) :
 
 ```bash
 scripts/mesures.sh 500000 30    # efface la base du prototype

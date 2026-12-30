@@ -7,30 +7,25 @@ import { after, before, test } from 'node:test'
 import pg from 'pg'
 import yauzl from 'yauzl'
 
-// Base et index séparés : les tests n'effacent jamais les données de la démonstration.
-process.env.PG_DATABASE = 'pim_test'
-process.env.ES_INDEX = 'products_test'
-const { adminConfig, pool, resetSchema, withAdmin, withTenant } = await import('../src/db.ts')
-const { createIndex, es, INDEX } = await import('../src/es.ts')
+// Préfixe distinct : annuaire, bases et index de test ne touchent jamais ceux de la démonstration.
+process.env.PIM_PREFIX = 'pimtest'
+const { app, server, withAdmin, withTenant } = await import('../src/db.ts')
+type Tenant = import('../src/db.ts').Tenant
+const { es } = await import('../src/es.ts')
 const { exportChannel, csvCell } = await import('../src/exporter.ts')
 const { sortableNumber } = await import('../src/filter.ts')
 const { drainOutbox, reindex } = await import('../src/indexer.ts')
 const { deleteProduct, updateProduct } = await import('../src/products.ts')
 const { A, LOCALES, productOf, seed } = await import('../src/seed.ts')
+const { closeTenants, createTenant, dropTenant, openTenant } = await import('../src/tenants.ts')
 
 const N = 2000
 const EXTREMES = 1
-let t1: number
-let t2: number
+let t1: Tenant
+let t2: Tenant
 let dir: string
 
 before(async () => {
-  const c = new pg.Client({ ...adminConfig, database: 'pim' })
-  await c.connect()
-  if (!(await c.query(`SELECT 1 FROM pg_database WHERE datname = 'pim_test'`)).rowCount) await c.query('CREATE DATABASE pim_test')
-  await c.end()
-  await resetSchema()
-  await createIndex()
   t1 = await seed({ tenant: 'un', products: N, locales: 2, extremes: EXTREMES })
   t2 = await seed({ tenant: 'deux', products: 50, locales: 2, extremes: 0 })
   assert.equal(await reindex(t1), N)
@@ -38,7 +33,7 @@ before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'pim-'))
 })
 after(async () => {
-  await pool.end()
+  await closeTenants()
   if (dir) await rm(dir, { recursive: true })
 })
 
@@ -173,36 +168,65 @@ test("un filtre invalide bloque l'export sans laisser de fichier", async () => {
   }
 })
 
-test("un client ne voit ni n'écrit les données d'un autre", async () => {
+test("chaque client a sa base et son index, sans accès à ceux des autres", async () => {
   const { report } = await run({}, t2)
   assert.equal(report.products, 50)
-  const tables = (await withAdmin((c) => c.query<{ t: string }>(
-    `SELECT table_name AS t FROM information_schema.columns WHERE table_schema = 'pim' AND column_name = 'tenant_id'`))).rows
-  assert.ok(tables.length >= 15)
-  for (const { t } of tables) {
-    const { rowCount } = await withTenant(t2, (c) => c.query(`SELECT 1 FROM ${t} WHERE tenant_id <> $1 LIMIT 1`, [t2]))
-    assert.equal(rowCount, 0, t)
-    assert.equal((await pool.query(`SELECT 1 FROM ${t} LIMIT 1`)).rowCount, 0, `${t} sans client`)
+  assert.notEqual(t1.database, t2.database)
+  assert.notEqual(t1.index, t2.index)
+
+  // Plus aucune colonne tenant_id : l'isolation vient de la base elle-même.
+  const columns = await withTenant(t2, (c) => c.query(
+    `SELECT table_name FROM information_schema.columns WHERE table_schema = 'pim' AND column_name = 'tenant_id'`))
+  assert.equal(columns.rowCount, 0)
+
+  // Chaque index contient exactement les produits de sa base.
+  for (const t of [t1, t2]) {
+    const n = await withTenant(t, async (c) => (await c.query<{ n: number }>('SELECT count(*) AS n FROM product')).rows[0]!.n)
+    assert.equal((await es('POST', `/${t.index}/_count`)).count, n, t.code)
   }
-  await assert.rejects(withTenant(t2, (c) => c.query('INSERT INTO outbox (tenant_id, product_id) VALUES ($1, 1)', [t1])), /row-level security/)
-  const foreign = await withTenant(t1, async (c) => (await c.query('SELECT id FROM product LIMIT 1')).rows[0].id)
+
+  // Un identifiant qui n'existe que chez « un » est introuvable chez « deux ».
+  const foreign = await withTenant(t1, async (c) => (await c.query('SELECT max(id) AS id FROM product')).rows[0].id)
+  assert.ok(foreign > 50)
   await assert.rejects(updateProduct(t2, foreign, 'intrus', [{ attributeId: A.color, value: 'red' }]), /introuvable/)
+
+  // L'application lit l'annuaire sans pouvoir le modifier.
+  const directory = new pg.Client({ ...server, ...app, database: 'pimtest' })
+  await directory.connect()
+  try {
+    assert.equal((await directory.query(`SELECT 1 FROM catalog.tenant WHERE code = 'deux'`)).rowCount, 1)
+    await assert.rejects(directory.query(`UPDATE catalog.tenant SET database = 'pimtest_t_un' WHERE code = 'deux'`), /permission denied/)
+  } finally {
+    await directory.end()
+  }
+})
+
+test('supprimer un client efface sa base, son index et son entrée d\'annuaire', async () => {
+  await dropTenant('trois')
+  const t = await createTenant('trois')
+  await withTenant(t, (c) => c.query(`INSERT INTO document_type VALUES (1, 'shoes')`))
+  await dropTenant('trois')
+  const left = await withAdmin('postgres', (c) => c.query('SELECT 1 FROM pg_database WHERE datname = $1', [t.database]))
+  assert.equal(left.rowCount, 0)
+  await assert.rejects(es('GET', `/${t.index}`), /404/)
+  await assert.rejects(openTenant('trois'), /introuvable/)
+  await assert.rejects(createTenant('Trois!'), /code client invalide/)
 })
 
 test('les limites 30 langues, 10 000 attributs et 2 000 par type sont refusées en base', async () => {
-  await assert.rejects(withTenant(t1, (c) => c.query(`INSERT INTO locale VALUES ($1, 31, 'xx_XX')`, [t1])), /30 langues/)
+  await assert.rejects(withTenant(t1, (c) => c.query(`INSERT INTO locale VALUES (31, 'xx_XX')`)), /30 langues/)
   await assert.rejects(withTenant(t1, (c) => c.query(
-    `INSERT INTO attribute (tenant_id, id, code, data_type) VALUES ($1, 10001, 'trop', 'text')`, [t1])), /10000 attributs/)
-  await assert.rejects(withTenant(t1, (c) => c.query('INSERT INTO document_type_attribute VALUES ($1, 1, 10000)', [t1])), /2000 attributs/)
+    `INSERT INTO attribute (id, code, data_type) VALUES (10001, 'trop', 'text')`)), /10000 attributs/)
+  await assert.rejects(withTenant(t1, (c) => c.query('INSERT INTO document_type_attribute VALUES (1, 10000)')), /2000 attributs/)
 })
 
 test('les limites de produits, total et par type, sont refusées en base', async () => {
   const insert = (code: string, type = 1) => withTenant(t2, (c) =>
-    c.query('INSERT INTO product (tenant_id, document_type_id, code) VALUES ($1, $2, $3)', [t2, type, code]))
+    c.query('INSERT INTO product (document_type_id, code) VALUES ($1, $2)', [type, code]))
   const counts = async () => Object.fromEntries((await withTenant(t2, (c) =>
     c.query('SELECT document_type_id AS t, n FROM product_count'))).rows.map((r) => [r.t, r.n]))
-  const set = (type: number, n: number) => withAdmin((c) =>
-    c.query('UPDATE product_count SET n = $3 WHERE tenant_id = $1 AND document_type_id = $2', [t2, type, n]))
+  const set = (type: number, n: number) => withAdmin(t2.database, (c) =>
+    c.query('UPDATE product_count SET n = $2 WHERE document_type_id = $1', [type, n]))
   const initial = await counts()
   assert.equal(initial[0], 50)
   try {
@@ -229,8 +253,8 @@ test('les limites de produits, total et par type, sont refusées en base', async
 
 test('une classification manuelle accepte 1 000 produits, pas 1 001', async () => {
   const fill = (count: number) => withTenant(t1, async (c) => {
-    await c.query(`INSERT INTO node_product SELECT $1, n.id, p.id FROM channel_node n,
-      (SELECT id FROM product ORDER BY id LIMIT $2) p WHERE n.code = 'vide'`, [t1, count])
+    await c.query(`INSERT INTO node_product SELECT n.id, p.id FROM channel_node n,
+      (SELECT id FROM product ORDER BY id LIMIT $1) p WHERE n.code = 'vide'`, [count])
     throw new Error('annulé')
   })
   await assert.rejects(fill(1000), /annulé/)
@@ -253,8 +277,8 @@ test("deux indexeurs simultanés vident l'outbox sans perte et le mapping reste 
   const ids = await withTenant(t1, async (c) => (await c.query<{ id: number }>('SELECT id FROM product ORDER BY id LIMIT 40')).rows.map((r) => r.id))
   await Promise.all(ids.map((id) => updateProduct(t1, id, 'test', [{ attributeId: A.brand, value: 'opt_unique' }])))
   await Promise.all([drainOutbox(t1), drainOutbox(t1)])
-  const r = await es('POST', `/${INDEX}/_count`, { query: { term: { 'f.a2': 'opt_unique' } } })
+  const r = await es('POST', `/${t1.index}/_count`, { query: { term: { 'f.a2': 'opt_unique' } } })
   assert.equal(r.count, 40)
-  const mapping = await es('GET', `/${INDEX}/_mapping`)
-  assert.deepEqual(Object.keys(mapping[INDEX].mappings.properties).sort(), ['f', 'product_id', 'tenant_id', 'type_id', 'version'])
+  const mapping = await es('GET', `/${t1.index}/_mapping`)
+  assert.deepEqual(Object.keys(mapping[t1.index].mappings.properties).sort(), ['f', 'product_id', 'type_id', 'version'])
 })

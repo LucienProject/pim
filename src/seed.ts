@@ -2,9 +2,10 @@ import { once } from 'node:events'
 import { finished } from 'node:stream/promises'
 import type pg from 'pg'
 import copy from 'pg-copy-streams'
-import { withAdmin } from './db.ts'
+import { withAdmin, type Tenant } from './db.ts'
 import type { Filter } from './filter.ts'
 import type { Attribute, DataType, Value } from './model.ts'
+import { createTenant, dropTenant } from './tenants.ts'
 
 export type SeedOptions = { tenant: string; products: number; locales: number; extremes: number }
 
@@ -90,32 +91,30 @@ export function productOf(n: number, localeCount: number, extreme: boolean) {
   return { typeId, code: `SKU-${String(n).padStart(8, '0')}`, values }
 }
 
-async function model(c: pg.Client, tenant: string): Promise<number> {
-  const id = (await c.query<{ id: number }>('INSERT INTO tenant (code) VALUES ($1) RETURNING id', [tenant])).rows[0]!.id
+async function model(c: pg.Client): Promise<void> {
   const parent: Record<string, number> = { fr: 2, en: 1, de: 3, es: 4, nl: 6, pt: 7 }
-  await c.query('INSERT INTO locale SELECT $1, * FROM unnest($2::smallint[], $3::text[], $4::smallint[])', [
-    id, LOCALES.map((_, i) => i + 1), LOCALES, LOCALES.map((l, i) => (i >= 20 ? parent[l.slice(0, 2)]! : null))])
+  await c.query('INSERT INTO locale SELECT * FROM unnest($1::smallint[], $2::text[], $3::smallint[])', [
+    LOCALES.map((_, i) => i + 1), LOCALES, LOCALES.map((l, i) => (i >= 20 ? parent[l.slice(0, 2)]! : null))])
   const attributes = Array.from({ length: 10_000 }, (_, i) => attributeOf(i + 1))
-  await c.query('INSERT INTO attribute SELECT $1, * FROM unnest($2::int[], $3::text[], $4::text[], $5::bool[], $6::bool[])', [
-    id, attributes.map((a) => a.id), attributes.map((a) => a.code), attributes.map((a) => a.data_type),
+  await c.query('INSERT INTO attribute SELECT * FROM unnest($1::int[], $2::text[], $3::text[], $4::bool[], $5::bool[])', [
+    attributes.map((a) => a.id), attributes.map((a) => a.code), attributes.map((a) => a.data_type),
     attributes.map((a) => a.localizable), attributes.map((a) => a.filterable)])
   for (const [i, code] of TYPES.entries()) {
-    await c.query('INSERT INTO document_type VALUES ($1, $2, $3)', [id, i + 1, code])
-    await c.query('INSERT INTO document_type_attribute SELECT $1, $2, a, o FROM unnest($3::int[]) WITH ORDINALITY u(a, o)',
-      [id, i + 1, attributesOfType(i + 1)])
+    await c.query('INSERT INTO document_type VALUES ($1, $2)', [i + 1, code])
+    await c.query('INSERT INTO document_type_attribute SELECT $1, a, o FROM unnest($2::int[]) WITH ORDINALITY u(a, o)',
+      [i + 1, attributesOfType(i + 1)])
   }
-  return id
 }
 
-async function channel(c: pg.Client, tenantId: number, firstId: number, products: number): Promise<void> {
+async function channel(c: pg.Client, firstId: number, products: number): Promise<void> {
   const channelId = (await c.query<{ id: number }>(
-    `INSERT INTO channel (tenant_id, code) VALUES ($1, 'web') RETURNING id`, [tenantId])).rows[0]!.id
+    `INSERT INTO channel (code) VALUES ('web') RETURNING id`)).rows[0]!.id
   let position = 0
   const node = async (code: string, parent: number | null, filter: Filter | null) =>
     (await c.query<{ id: number }>(
-      `INSERT INTO channel_node (tenant_id, channel_id, parent_id, code, position, labels, mode, filter)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [tenantId, channelId, parent, code, position++, { fr_FR: `Nœud ${code}`, en_US: `Node ${code}` }, filter ? 'dynamic' : 'manual', filter]
+      `INSERT INTO channel_node (channel_id, parent_id, code, position, labels, mode, filter)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [channelId, parent, code, position++, { fr_FR: `Nœud ${code}`, en_US: `Node ${code}` }, filter ? 'dynamic' : 'manual', filter]
     )).rows[0]!.id
 
   // Un filtre qui viserait trop de produits est resserré par le prix pour rester sous 1 000.
@@ -152,18 +151,21 @@ async function channel(c: pg.Client, tenantId: number, firstId: number, products
   const manual = await node('selection', root, null)
   await node('vide', root, null)
   await c.query(
-    `INSERT INTO node_product SELECT $1, $2, id, row_number() OVER (ORDER BY id DESC) FROM
-       (SELECT id FROM product WHERE tenant_id = $1 AND id >= $3 ORDER BY id LIMIT 100) p`, [tenantId, manual, firstId])
+    `INSERT INTO node_product SELECT $1, id, row_number() OVER (ORDER BY id DESC) FROM
+       (SELECT id FROM product WHERE id >= $2 ORDER BY id LIMIT 100) p`, [manual, firstId])
 }
 
-export async function seed(o: SeedOptions, log: (m: string) => void = () => {}): Promise<number> {
-  return withAdmin((c) => withAdmin(async (c2) => {
-    const tenantId = await model(c, o.tenant)
+/** Efface le client s'il existe, le recrée (base et index) et le remplit. */
+export async function seed(o: SeedOptions, log: (m: string) => void = () => {}): Promise<Tenant> {
+  await dropTenant(o.tenant)
+  const tenant = await createTenant(o.tenant)
+  await withAdmin(tenant.database, (c) => withAdmin(tenant.database, async (c2) => {
+    await model(c)
     const first = (await c.query<{ id: number }>('SELECT coalesce(max(id), 0) + 1 AS id FROM product')).rows[0]!.id
     // Données générées cohérentes : on évite des millions de contrôles de clé étrangère.
     for (const x of [c, c2]) await x.query('SET session_replication_role = replica')
-    const products = c.query(copy.from('COPY product (id, tenant_id, document_type_id, code) FROM STDIN'))
-    const values = c2.query(copy.from('COPY product_values (tenant_id, product_id, locale_id, values) FROM STDIN'))
+    const products = c.query(copy.from('COPY product (id, document_type_id, code) FROM STDIN'))
+    const values = c2.query(copy.from('COPY product_values (product_id, locale_id, values) FROM STDIN'))
     const done = Promise.all([finished(products), finished(values)])
     done.catch(() => {}) // l'erreur est relancée par le await final
     const send = async (s: typeof products, text: string) => { if (text && !s.write(text)) await once(s, 'drain') }
@@ -172,9 +174,9 @@ export async function seed(o: SeedOptions, log: (m: string) => void = () => {}):
     for (let i = 0; i < o.products; i++) {
       const id = first + i
       const d = productOf(i, o.locales, i >= o.products - o.extremes)
-      p += `${id}\t${tenantId}\t${d.typeId}\t${d.code}\n`
+      p += `${id}\t${d.typeId}\t${d.code}\n`
       // Les valeurs générées ne contiennent ni tabulation, ni retour à la ligne, ni antislash.
-      for (let l = 0; l < d.values.length; l++) v += `${tenantId}\t${id}\t${l}\t${JSON.stringify(d.values[l])}\n`
+      for (let l = 0; l < d.values.length; l++) v += `${id}\t${l}\t${JSON.stringify(d.values[l])}\n`
       if (v.length > 1 << 20) { await send(products, p); await send(values, v); p = v = '' }
       if ((i + 1) % 100_000 === 0) log(`${i + 1} produits générés`)
     }
@@ -185,11 +187,11 @@ export async function seed(o: SeedOptions, log: (m: string) => void = () => {}):
     await done
     await c.query('SET session_replication_role = origin')
     // Les déclencheurs étaient coupés : on recalcule les compteurs.
-    await c.query(`INSERT INTO product_count SELECT tenant_id, coalesce(document_type_id, 0), count(*) FROM product
-                   WHERE tenant_id = $1 GROUP BY GROUPING SETS ((tenant_id), (tenant_id, document_type_id))`, [tenantId])
+    await c.query(`INSERT INTO product_count SELECT coalesce(document_type_id, 0), count(*) FROM product
+                   GROUP BY GROUPING SETS ((), (document_type_id))`)
     if (o.products) await c.query(`SELECT setval(pg_get_serial_sequence('product', 'id'), $1)`, [first + o.products - 1])
-    await channel(c, tenantId, first, o.products)
+    await channel(c, first, o.products)
     await c.query('ANALYZE')
-    return tenantId
   }))
+  return tenant
 }
