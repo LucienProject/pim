@@ -3,6 +3,7 @@ import pg from 'pg'
 import { app, PREFIX, SEARCH_PATH, server, withAdmin, type Tenant } from './db.ts'
 import { createIndex, deleteIndex } from './es.ts'
 import { ensureCatalog, loadMigrations, migrateTenant } from './migrations.ts'
+import { InvalidError, NotFoundError } from './errors.ts'
 
 const CODE = /^[a-z][a-z0-9_]{0,30}$/
 /** Connexions par client et par processus. Au-delà de quelques dizaines de clients actifs, passer par PgBouncer. */
@@ -16,7 +17,7 @@ const open = new Map<string, Promise<Tenant>>()
 
 /** Crée un client : ligne d'annuaire, base, migrations et index. Le client n'est servi qu'une fois tout créé. */
 export async function createTenant(code: string, migrationsDir?: string): Promise<Tenant> {
-  if (!CODE.test(code)) throw new Error(`code client invalide : « ${code} » (minuscules, chiffres et _)`)
+  if (!CODE.test(code)) throw new InvalidError(`code client invalide : « ${code} » (minuscules, chiffres et _)`)
   const migrations = await loadMigrations(migrationsDir) // un fichier invalide arrête tout avant de créer quoi que ce soit
   await ensureCatalog()
   const { database, index } = names(code)
@@ -60,12 +61,17 @@ export function openTenant(code: string): Promise<Tenant> {
 }
 
 async function resolve(code: string): Promise<Tenant> {
-  directory ??= new pg.Pool({ ...server, ...app, database: PREFIX, max: 2 })
-  const row = (await directory.query<{ id: number; database: string; search_index: string }>(
-    `SELECT id, database, search_index FROM catalog.tenant WHERE code = $1 AND status = 'active'`, [code])).rows[0]
-  if (!row) throw new Error(`client « ${code} » introuvable`)
+  const [row] = await directoryQuery<{ id: number; database: string; search_index: string }>(
+    `SELECT id, database, search_index FROM catalog.tenant WHERE code = $1 AND status = 'active'`, [code])
+  if (!row) throw new NotFoundError(`client « ${code} » introuvable`)
   const pool = new pg.Pool({ ...server, ...app, database: row.database, options: SEARCH_PATH, max: POOL_SIZE })
   return { id: row.id, code, database: row.database, index: row.search_index, pool }
+}
+
+/** Requête en lecture sur l'annuaire, avec le compte de l'application. */
+export async function directoryQuery<T extends pg.QueryResultRow>(text: string, params: unknown[]): Promise<T[]> {
+  directory ??= new pg.Pool({ ...server, ...app, database: PREFIX, max: 2 })
+  return (await directory.query<T>(text, params)).rows
 }
 
 /** Ferme tous les pools ouverts par ce processus. */

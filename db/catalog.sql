@@ -16,6 +16,18 @@ CREATE TABLE IF NOT EXISTS catalog.tenant (
 -- La référence reste la table migration.applied de chaque base.
 ALTER TABLE catalog.tenant ADD COLUMN IF NOT EXISTS schema_version int NOT NULL DEFAULT 0;
 
+-- Jetons d'API. Seule l'empreinte SHA-256 est conservée : un jeton perdu se révoque et se remplace.
+-- profile : profil d'accès du jeton (droits par branche) ; NULL = accès complet au client.
+CREATE TABLE IF NOT EXISTS catalog.api_token (
+  id          int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  tenant_code text NOT NULL REFERENCES catalog.tenant (code) ON DELETE CASCADE,
+  name        text NOT NULL,
+  token_hash  text NOT NULL UNIQUE,
+  profile     text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  revoked_at  timestamptz
+);
+
 -- Rôle de l'application, commun à tout le serveur. Il ne possède rien et ne fait que lire l'annuaire.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pim_app') THEN
@@ -23,4 +35,4 @@ DO $$ BEGIN
   END IF;
 END $$;
 GRANT USAGE ON SCHEMA catalog TO pim_app;
-GRANT SELECT ON catalog.tenant TO pim_app;
+GRANT SELECT ON catalog.tenant, catalog.api_token TO pim_app;

@@ -2,13 +2,14 @@
 // branches, sous-nœuds compris ; les produits non rangés sont réservés aux profils à accès complet.
 import type pg from 'pg'
 import { ancestors, type Model } from './model.ts'
+import { ForbiddenError, NotFoundError } from './errors.ts'
 
 export type Access = { profile: string; all: boolean; branches: Set<number> }
 
 export async function loadAccess(c: pg.ClientBase, profile: string): Promise<Access> {
   const { rows: [p] } = await c.query<{ id: number; all_categories: boolean }>(
     'SELECT id, all_categories FROM access_profile WHERE code = $1', [profile])
-  if (!p) throw new Error(`profil « ${profile} » introuvable`)
+  if (!p) throw new NotFoundError(`profil « ${profile} » introuvable`)
   const { rows } = await c.query<{ category_id: number }>(
     'SELECT category_id FROM access_profile_category WHERE profile_id = $1', [p.id])
   return { profile, all: p.all_categories, branches: new Set(rows.map((r) => r.category_id)) }
@@ -27,5 +28,5 @@ export function canEdit(model: Model, a: Access, categoryId: number | null): boo
 }
 
 export function assertCanEdit(model: Model, a: Access | undefined, categoryId: number | null): void {
-  if (a && !canEdit(model, a, categoryId)) throw new Error(`accès refusé au profil « ${a.profile} »`)
+  if (a && !canEdit(model, a, categoryId)) throw new ForbiddenError(`accès refusé au profil « ${a.profile} »`)
 }

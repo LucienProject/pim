@@ -80,6 +80,51 @@ distincte des canaux, avec les règles de l'ancien PIM :
   et les écritures (`updateProduct`, `classifyProduct`, `deleteProduct`) la vérifient.
 - **Ranger un produit** : `classifyProduct`, qui inscrit l'ancien et le nouveau chemin dans l'historique.
 
+## API
+
+NestJS sur Fastify ([src/api/](src/api/)), compilée vers `dist/` car NestJS a besoin des décorateurs.
+Le code métier reste dans `src/` et l'API n'en est qu'une façade : elle ne manipule que des **codes**
+(`color`, `fr_FR`, `shoes_1`), jamais d'identifiants internes.
+
+```bash
+node src/cli.ts token --name demo                          # jeton à accès complet, affiché une seule fois
+node src/cli.ts token --name vendeur --profile chaussures  # jeton limité aux branches d'un profil
+npm run api                                                # http://127.0.0.1:3000/v1
+curl -H "Authorization: Bearer pim_…" localhost:3000/v1/products/SKU-00000005
+```
+
+| Route | Rôle |
+|---|---|
+| `GET /v1/health` | Santé du service, sans jeton |
+| `GET /v1/locales`, `/document-types`, `/document-types/:code`, `/attributes` | Modèle de données (attributs par pages) |
+| `GET/PATCH/DELETE /v1/products/:code`, `POST /v1/products` | Fiche produit : valeurs, traductions, nœud interne |
+| `POST /v1/products/search` | Filtre écrit avec des codes, pages de 1 000 au plus (`next` → `after`) |
+| `GET/POST /v1/categories`, `GET/PATCH/DELETE /v1/categories/:code` | Arborescence interne et attributs des nœuds |
+| `POST /v1/channels/:code/exports` | Lance un export de canal (202), sans attendre |
+| `GET /v1/exports/:id`, `GET /v1/exports/:id/file` | Suivi de l'export, puis archive ZIP |
+
+- **Jetons** : chaque jeton ouvre un client, avec ou sans profil d'accès ; seule son empreinte SHA-256
+  est gardée dans l'annuaire (`catalog.api_token`). `revoke --name …` le révoque.
+- **Droits** : un produit hors des branches du jeton répond 404, pour ne pas révéler qu'il existe ;
+  déplacer un produit vers une branche interdite répond 403. Arborescence (écriture), modèle et exports
+  de canal sont réservés aux jetons à accès complet.
+- **Écritures concurrentes** : `PATCH` accepte la `version` lue ; si le produit a changé depuis, 409.
+- **Erreurs** : toujours `{ "error": { "status", "message" } }`. 422 pour une valeur ou une règle refusée
+  (y compris celles vérifiées en base : feuilles, plafonds, boucles), 409 pour un doublon ou un élément
+  encore utilisé, 404 introuvable, 403 interdit, 401 sans jeton valide.
+- **Exports** : exécutés en tâche de fond dans le processus de l'API, fichiers dans `exports/<client>/`.
+
+Mesuré sur le client de 500 000 produits × 30 langues, serveur HTTP réel, appels successifs :
+
+| Appel | Médiane | p95 |
+|---|---|---|
+| `GET /products/:code` | 7,2 ms | 14,0 ms |
+| `POST /products/search` (branche + couleur, 50 résultats) | 9,2 ms | 15,9 ms |
+| `PATCH /products/:code` (une valeur) | 8,3 ms | 15,2 ms |
+
+L'essentiel de ce temps est le rechargement du modèle (10 000 attributs) à chaque requête : le garder
+en mémoire par client, avec invalidation, est la première optimisation à faire.
+
 ## Démarrer
 
 Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans compilation.
@@ -87,7 +132,7 @@ Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans co
 ```bash
 npm install
 npm run up                                          # PostgreSQL (54329) et Elasticsearch (59200)
-npm test                                            # annuaire, bases et index préfixés pimtest
+npm test                                            # compile l'API puis lance tous les tests (préfixes pimtest, pimmig, pimcat, pimapi)
 node src/cli.ts seed --products 10000 --locales 2   # supprime, recrée et remplit le client « demo »
 node src/cli.ts index
 node src/cli.ts export --out exports/web.zip
@@ -141,7 +186,10 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   ni ne déplace de nœud ; le prototype passe par SQL.
 - Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
   PIM) attendent la gestion des médias.
-- La recherche plein texte, l'Excel à plat, l'API HTTP et l'interface ne sont pas faits.
+- Pas de description OpenAPI de l'API : elle sera nécessaire pour générer le client du front.
+- Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
+- Le modèle de données est relu à chaque requête (voir les mesures de l'API).
+- La recherche plein texte, l'Excel à plat, l'import et l'interface ne sont pas faits.
 - Les données sont synthétiques : 100 attributs remplis par produit, dont 20 traduits.
 
 ## Mesures

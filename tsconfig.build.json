@@ -1,0 +1,10 @@
+{
+  // Compile l'API (et le code métier qu'elle importe) vers dist/ : NestJS a besoin des décorateurs et de
+  // leurs métadonnées, que Node ne sait pas exécuter directement. Le reste du prototype tourne sans compilation.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false, "outDir": "dist", "rootDir": "src", "sourceMap": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["src"]
+}

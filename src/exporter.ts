@@ -10,10 +10,14 @@ import { es, searchAll } from './es.ts'
 import { compile, type Filter } from './filter.ts'
 import { drainOutbox } from './indexer.ts'
 import { categoryPath, loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
+import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
 
 export type ExportOptions = {
   channel: string
-  out: string
+  /** Chemin du fichier, ou fonction qui le déduit du numéro d'export. */
+  out: string | ((runId: number) => string)
+  /** Appelé dès que l'export est enregistré, avant le long travail : permet de rendre la main. */
+  onRun?: (runId: number) => void
   format?: 'jsonl' | 'csv'
   /** Codes ; par défaut toutes les langues et tous les attributs du type. */
   locales?: string[]
@@ -54,14 +58,16 @@ export async function exportChannel(t: Tenant, o: ExportOptions): Promise<Report
   const log = o.log ?? (() => {})
   const { runId, channelId } = await withTenant(t, async (c) => {
     const { rows: [ch] } = await c.query<{ id: number }>('SELECT id FROM channel WHERE code = $1', [o.channel])
-    if (!ch) throw new Error(`canal « ${o.channel} » introuvable`)
+    if (!ch) throw new NotFoundError(`canal « ${o.channel} » introuvable`)
     const { rows: [run] } = await c.query<{ id: number }>(
       'INSERT INTO export_run (channel_id) VALUES ($1) RETURNING id', [ch.id])
     return { runId: run!.id, channelId: ch.id }
   })
-  const partial = `${o.out}.partial`
+  const out = typeof o.out === 'function' ? o.out(runId) : o.out
+  o.onRun?.(runId)
+  const partial = `${out}.partial`
   try {
-    await mkdir(dirname(o.out), { recursive: true })
+    await mkdir(dirname(out), { recursive: true })
     // Une seule transaction figée : arbre, affectations et valeurs viennent du même instant.
     const report = await withTenant(t, async (c) => {
       const seconds: Record<string, number> = {}
@@ -83,7 +89,7 @@ export async function exportChannel(t: Tenant, o: ExportOptions): Promise<Report
       await timed('fichier', () => writeZip(c, partial, runId, previous, model, selection, o.format ?? 'jsonl'))
       return { runId, nodes: nodes.length, ...snapshot, delta, seconds, bytes: (await stat(partial)).size }
     }, 'REPEATABLE READ')
-    await rename(partial, o.out)
+    await rename(partial, out)
     await withTenant(t, async (c) => {
       await c.query(`UPDATE export_run SET status = 'done', finished_at = now(), report = $2 WHERE id = $1`, [runId, report])
       await c.query(
@@ -108,7 +114,7 @@ function select(model: Model, o: ExportOptions): Selection {
     const byCode = new Map([...all].map((x) => [x.code, x]))
     return codes.map((code) => {
       const x = byCode.get(code)
-      if (!x) throw new Error(`${what} « ${code} » inconnu(e)`)
+      if (!x) throw new InvalidError(`${what} « ${code} » inconnu(e)`)
       return x
     })
   }
@@ -146,7 +152,7 @@ function compileAll(model: Model, nodes: Node[]): Map<number, object> {
       errors.push(`${n.path} : ${(e as Error).message}`)
     }
   }
-  if (errors.length) throw new Error(`filtres invalides\n- ${errors.join('\n- ')}`)
+  if (errors.length) throw new ConflictError(`filtres invalides\n- ${errors.join('\n- ')}`)
   return queries
 }
 
@@ -195,7 +201,7 @@ async function freezeProducts(c: pg.ClientBase, t: Tenant, runId: number, nodes:
     await es('DELETE', '/_pit', { id: pit }).catch(() => {}) // expire de toute façon
   }
   // Jamais de troncature silencieuse : des produits disparaîtraient du canal sans que personne ne le voie.
-  if (tooLarge.length) throw new Error(`plus de ${MAX_NODE_PRODUCTS} produits dans une classification\n- ${tooLarge.join('\n- ')}`)
+  if (tooLarge.length) throw new ConflictError(`plus de ${MAX_NODE_PRODUCTS} produits dans une classification\n- ${tooLarge.join('\n- ')}`)
 
   const products = (await c.query(
     `INSERT INTO export_product (run_id, document_type_id, product_id, code, version, category_id)

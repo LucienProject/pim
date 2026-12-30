@@ -1,4 +1,5 @@
 import type pg from 'pg'
+import { InvalidError } from './errors.ts'
 
 export type DataType = 'text' | 'option' | 'number' | 'boolean' | 'date'
 export type Value = string | number | boolean
@@ -10,6 +11,13 @@ export type Model = {
   locales: Map<number, Locale>
   types: Map<number, { id: number; code: string; kind: 'product' | 'category' }>
   categories: Map<number, Category>
+  /** Les mêmes, par code : l'API ne parle qu'en codes. */
+  byCode: {
+    attributes: Map<string, Attribute>
+    locales: Map<string, Locale>
+    types: Map<string, { id: number; code: string; kind: 'product' | 'category' }>
+    categories: Map<string, Category>
+  }
 }
 
 /** Langue des valeurs non traduites. */
@@ -20,11 +28,13 @@ export async function loadModel(c: pg.ClientBase): Promise<Model> {
   const locales = await c.query<Locale>('SELECT id, code, fallback_id FROM locale ORDER BY id')
   const types = await c.query<{ id: number; code: string; kind: 'product' | 'category' }>('SELECT id, code, kind FROM document_type ORDER BY id')
   const categories = await c.query<Category>('SELECT id, parent_id, code FROM category')
+  const byId = <T extends { id: number }>(rows: T[]) => new Map(rows.map((x) => [x.id, x]))
+  const byCode = <T extends { code: string }>(rows: T[]) => new Map(rows.map((x) => [x.code, x]))
   return {
-    attributes: new Map(attributes.rows.map((a) => [a.id, a])),
-    locales: new Map(locales.rows.map((l) => [l.id, l])),
-    types: new Map(types.rows.map((t) => [t.id, t])),
-    categories: new Map(categories.rows.map((x) => [x.id, x]))
+    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows),
+    byCode: {
+      attributes: byCode(attributes.rows), locales: byCode(locales.rows), types: byCode(types.rows), categories: byCode(categories.rows)
+    }
   }
 }
 
@@ -64,5 +74,5 @@ export function assertValue(a: Attribute, value: unknown): asserts value is Valu
     : a.data_type === 'date' ? typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
       && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
     : typeof value === 'string'
-  if (!ok) throw new Error(`valeur invalide pour « ${a.code} » (${a.data_type}) : ${JSON.stringify(value)}`)
+  if (!ok) throw new InvalidError(`valeur invalide pour « ${a.code} » (${a.data_type}) : ${JSON.stringify(value)}`)
 }

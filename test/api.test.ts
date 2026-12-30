@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import yauzl from 'yauzl'
+
+// L'API est compilée (décorateurs) : tout vient de dist/, pour partager les mêmes pools que l'application.
+process.env.PIM_PREFIX = 'pimapi'
+const exportsDir = await mkdtemp(join(tmpdir(), 'pim-api-exports-'))
+process.env.PIM_EXPORTS = exportsDir
+// Chemin calculé : dist/ n'a pas de déclarations de types, on reprend celles des sources.
+const dist = (path: string) => import(new URL(`../dist/${path}`, import.meta.url).href)
+const { createApp } = await dist('api/app.js') as typeof import('../src/api/app.ts')
+const { withTenant } = await dist('db.js') as typeof import('../src/db.ts')
+const { reindex } = await dist('indexer.js') as typeof import('../src/indexer.ts')
+const { categoryOf, productOf, seed } = await dist('seed.js') as typeof import('../src/seed.ts')
+const { createToken, revokeToken } = await dist('tokens.js') as typeof import('../src/tokens.ts')
+
+const N = 600
+let app: Awaited<ReturnType<typeof createApp>>
+let admin: string
+let shoesOnly: string
+
+before(async () => {
+  const t = await seed({ tenant: 'api', products: N, locales: 2, extremes: 0 })
+  await reindex(t)
+  await withTenant(t, async (c) => {
+    await c.query(`INSERT INTO access_profile (code) VALUES ('chaussures')`)
+    await c.query(`INSERT INTO access_profile_category SELECT p.id, c.id FROM access_profile p, category c
+                   WHERE p.code = 'chaussures' AND c.code = 'shoes'`)
+  })
+  admin = await createToken('api', 'admin')
+  shoesOnly = await createToken('api', 'vendeur', 'chaussures')
+  app = await createApp()
+})
+after(async () => {
+  await app?.close() // attend les exports en cours, puis ferme les connexions
+  await rm(exportsDir, { recursive: true })
+})
+
+type Call = { method?: string; url: string; body?: unknown; token?: string | null; raw?: string }
+async function call({ method = 'GET', url, body, token = admin, raw }: Call) {
+  const r = await app.inject({
+    method, url: `/v1${url}`,
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined || raw ? { 'content-type': 'application/json' } : {}) },
+    payload: raw ?? (body === undefined ? undefined : JSON.stringify(body))
+  })
+  return { status: r.statusCode, body: r.body ? (r.headers['content-type']?.includes('json') ? r.json() : r.rawPayload) : null }
+}
+const code = (n: number) => productOf(n, 2, false).code
+const first = (f: (n: number) => boolean) => code(Array.from({ length: N }, (_, n) => n).find(f)!)
+const isShoe = (n: number) => categoryOf(n, N)?.startsWith('shoes_') ?? false
+const isTextile = (n: number) => categoryOf(n, N)?.startsWith('textile_') ?? false
+
+test('jeton obligatoire, sauf pour la santé du service', async () => {
+  assert.deepEqual(await call({ url: '/health', token: null }), { status: 200, body: { status: 'ok' } })
+  assert.equal((await call({ url: '/locales', token: null })).status, 401)
+  assert.equal((await call({ url: '/locales', token: 'pim_faux' })).status, 401)
+  const temporary = await createToken('api', 'temporaire')
+  assert.equal((await call({ url: '/locales', token: temporary })).status, 200)
+  await revokeToken('api', 'temporaire')
+  assert.deepEqual(await call({ url: '/locales', token: temporary }), { status: 401, body: { error: { status: 401, message: 'jeton invalide ou révoqué' } } })
+})
+
+test('modèle de données : langues, types, attributs par pages', async () => {
+  const locales = (await call({ url: '/locales' })).body
+  assert.deepEqual(locales.slice(0, 2), [{ code: 'en_US', fallback: null }, { code: 'fr_FR', fallback: null }])
+  const types = (await call({ url: '/document-types' })).body
+  assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', attributes: 3 })
+  const shoes = (await call({ url: '/document-types/shoes' })).body
+  assert.equal(shoes.attributes.length, 2000)
+  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true })
+  const page1 = (await call({ url: '/attributes?limit=1000' })).body
+  const page2 = (await call({ url: `/attributes?limit=1000&after=${page1.next}` })).body
+  assert.equal(page1.items.length + page2.items.length, 2000)
+  assert.notEqual(page1.items.at(-1).code, page2.items[0].code)
+  assert.equal((await call({ url: '/document-types/inconnu' })).status, 404)
+})
+
+test("cycle de vie d'un produit : création, lecture, modification, suppression", async () => {
+  const created = await call({ method: 'POST', url: '/products', body: {
+    code: 'NEUF-1', type: 'shoes', category: 'shoes_1', values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }
+  } })
+  assert.equal(created.status, 201)
+  assert.deepEqual({ ...created.body, updatedAt: undefined }, {
+    code: 'NEUF-1', type: 'shoes', category: 'shoes_1', categoryPath: 'pim/shoes/shoes_1', version: 1, updatedAt: undefined,
+    values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }
+  })
+  assert.deepEqual((await call({ url: '/products/NEUF-1' })).body, created.body)
+
+  const patched = await call({ method: 'PATCH', url: '/products/NEUF-1', body: { version: 1, values: { price: 12.5, color: null } } })
+  assert.equal(patched.status, 200)
+  assert.equal(patched.body.version, 2)
+  assert.deepEqual(patched.body.values, { price: 12.5 })
+  // Version périmée : quelqu'un a écrit entre la lecture et l'écriture.
+  const stale = await call({ method: 'PATCH', url: '/products/NEUF-1', body: { version: 1, values: { price: 1 } } })
+  assert.equal(stale.status, 409)
+  assert.match(stale.body.error.message, /modifié entre-temps : version 2, 1 attendue/)
+
+  assert.equal((await call({ method: 'POST', url: '/products', body: { code: 'NEUF-1', type: 'shoes' } })).status, 409)
+  assert.equal((await call({ method: 'DELETE', url: '/products/NEUF-1' })).status, 204)
+  assert.equal((await call({ url: '/products/NEUF-1' })).status, 404)
+})
+
+test('les règles du modèle et de la base remontent en erreurs lisibles', async () => {
+  const p = first(isShoe)
+  const patch = async (body: unknown) => call({ method: 'PATCH', url: `/products/${p}`, body })
+  const expect = async (body: unknown, status: number, message: RegExp) => {
+    const r = await patch(body)
+    assert.equal(r.status, status, JSON.stringify(r.body))
+    assert.match(r.body.error.message, message)
+  }
+  await expect({ values: { price: 'cher' } }, 422, /valeur invalide pour « price »/)
+  await expect({ values: { name: 'x' } }, 422, /« name » : à écrire dans translations/)
+  await expect({ values: { inconnu: 1 } }, 422, /attribut « inconnu » inconnu/)
+  await expect({ translations: { xx_XX: { name: 'x' } } }, 422, /langue « xx_XX » inconnue/)
+  await expect({ category: 'shoes' }, 422, /seules les feuilles reçoivent des produits/)
+  await expect({ champ: 1 }, 422, /champ/)
+  const bad = await call({ method: 'PATCH', url: `/products/${p}`, raw: '{"values":' })
+  assert.equal(bad.status, 400)
+})
+
+test('recherche par codes, avec pagination complète et sans doublon', async () => {
+  const filter = { category: 'shoes' }
+  const seen: string[] = []
+  let next: string | null = null
+  let total = 0
+  do {
+    const r: any = (await call({ method: 'POST', url: '/products/search', body: { filter, size: 100, ...(next ? { after: next } : {}) } })).body
+    total = r.total
+    seen.push(...r.items.map((x: any) => x.code))
+    next = r.next
+  } while (next)
+  assert.equal(total, Array.from({ length: N }, (_, n) => n).filter(isShoe).length)
+  assert.equal(seen.length, total)
+  assert.equal(new Set(seen).size, total)
+
+  const red = (await call({ method: 'POST', url: '/products/search', body: {
+    filter: { all: [{ type: 'shoes' }, { attr: 'color', op: 'eq', value: 'red' }] }, size: 1000 } })).body
+  const expected = Array.from({ length: N }, (_, n) => productOf(n, 2, false)).filter((x) => x.typeId === 1 && x.values[0]![1] === 'red')
+  assert.deepEqual(red.items.map((x: any) => x.code).sort(), expected.map((x) => x.code).sort())
+  const unknown = await call({ method: 'POST', url: '/products/search', body: { filter: { attr: 'nope', op: 'exists' } } })
+  assert.equal(unknown.status, 422)
+})
+
+test('un jeton limité à une branche ne voit et ne modifie que cette branche', async () => {
+  const textile = first(isTextile)
+  const shoe = first(isShoe)
+  assert.equal((await call({ url: `/products/${textile}`, token: shoesOnly })).status, 404)
+  assert.equal((await call({ method: 'PATCH', url: `/products/${textile}`, token: shoesOnly, body: { values: { price: 1 } } })).status, 404)
+  assert.equal((await call({ url: `/products/${shoe}`, token: shoesOnly })).status, 200)
+  const move = await call({ method: 'PATCH', url: `/products/${shoe}`, token: shoesOnly, body: { category: 'textile_1' } })
+  assert.equal(move.status, 403)
+  const all = (await call({ method: 'POST', url: '/products/search', token: shoesOnly, body: { size: 1 } })).body
+  assert.equal(all.total, Array.from({ length: N }, (_, n) => n).filter(isShoe).length)
+  assert.equal((await call({ method: 'POST', url: '/categories', token: shoesOnly, body: { code: 'x' } })).status, 403)
+  assert.equal((await call({ method: 'POST', url: '/channels/web/exports', token: shoesOnly, body: {} })).status, 403)
+})
+
+test("arborescence interne : création, déplacement, attributs et règles de l'arbre", async () => {
+  const created = await call({ method: 'POST', url: '/categories', body: { code: 'promo', parent: 'pim', labels: { fr_FR: 'Promo' } } })
+  assert.equal(created.status, 201)
+  assert.equal(created.body.path, 'pim/promo')
+  const moved = await call({ method: 'PATCH', url: '/categories/promo', body: { parent: 'textile' } })
+  assert.equal(moved.body.path, 'pim/textile/promo')
+  assert.ok((await call({ url: '/categories' })).body.some((x: any) => x.path === 'pim/textile/promo'))
+
+  const leafWithProducts = await call({ method: 'POST', url: '/categories', body: { code: 'sous', parent: 'shoes_1' } })
+  assert.equal(leafWithProducts.status, 422)
+  assert.match(leafWithProducts.body.error.message, /contient des produits/)
+  assert.equal((await call({ method: 'DELETE', url: '/categories/shoes_1' })).status, 409)
+  assert.equal((await call({ method: 'DELETE', url: '/categories/promo' })).status, 204)
+
+  const named = await call({ method: 'PATCH', url: '/categories/shoes', body: { translations: { fr_FR: { name: 'Chaussures' } } } })
+  assert.deepEqual(named.body.translations, { fr_FR: { name: 'Chaussures' } })
+  assert.equal((await call({ method: 'PATCH', url: '/categories/shoes', body: { values: { color: 'red' } } })).status, 422)
+})
+
+test("export de canal : lancement, suivi puis téléchargement de l'archive", async () => {
+  const started = await call({ method: 'POST', url: '/channels/web/exports', body: { format: 'csv', locales: ['fr_FR'], attributes: ['color'] } })
+  assert.equal(started.status, 202)
+  const { id } = started.body
+  let status: any
+  for (let i = 0; i < 300; i++) {
+    status = (await call({ url: `/exports/${id}` })).body
+    if (status.status !== 'running') break
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.equal(status.status, 'done', JSON.stringify(status))
+  assert.ok(status.report.products > 0 && status.report.nodes > 0, JSON.stringify(status.report))
+  assert.equal(status.file, `/v1/exports/${id}/file`)
+  const file = await call({ url: status.file.replace(/^\/v1/, '') })
+  assert.equal(file.status, 200)
+  const zip = await yauzl.fromBufferPromise(file.body as Buffer)
+  const names: string[] = []
+  for await (const entry of zip.eachEntry()) names.push(entry.fileName)
+  assert.ok(names.includes('arborescence.csv') && names.includes('produits_shoes.csv'), names.join(', '))
+
+  // Une erreur découverte après l'enregistrement est inscrite sur l'export.
+  const failing = await call({ method: 'POST', url: '/channels/web/exports', body: { locales: ['xx_XX'] } })
+  assert.equal(failing.status, 202)
+  let report: any
+  for (let i = 0; i < 100 && report?.status !== 'failed'; i++) {
+    report = (await call({ url: `/exports/${failing.body.id}` })).body
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  assert.equal(report.status, 'failed')
+  assert.match(report.report.error, /langue « xx_XX »/)
+  assert.equal((await call({ url: `/exports/${failing.body.id}/file` })).status, 409)
+  assert.equal((await call({ method: 'POST', url: '/channels/inconnu/exports', body: {} })).status, 404)
+})

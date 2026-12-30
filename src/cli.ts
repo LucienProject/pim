@@ -4,12 +4,15 @@ import { drainOutbox, reindex } from './indexer.ts'
 import { ensureCatalog, migrateAll, migrateTenant, migrationStatus } from './migrations.ts'
 import { seed } from './seed.ts'
 import { closeTenants, createTenant, dropTenant, openTenant } from './tenants.ts'
+import { createToken, revokeToken } from './tokens.ts'
 
 const USAGE = `Usage : node src/cli.ts <commande>
   create                                               crée un client vide (base et index)
   drop                                                 supprime un client, sa base et son index
   migrate                                              applique les migrations à tous les clients (ou au seul --tenant)
   status                                               version de chaque client et migrations en attente
+  token   --name demo [--profile chaussures]           crée un jeton d'API (affiché une seule fois)
+  revoke  --name demo                                  révoque les jetons de ce nom
   seed    --products 10000 --locales 2 --extremes 10   recrée le client et le remplit
   index                                                reconstruit l'index Elasticsearch
   drain                                                indexe les modifications en attente
@@ -22,7 +25,8 @@ const { values: a, positionals: [command] } = parseArgs({
     tenant: { type: 'string' }, products: { type: 'string', default: '10000' },
     locales: { type: 'string', default: '2' }, extremes: { type: 'string', default: '10' },
     channel: { type: 'string', default: 'web' }, out: { type: 'string', default: 'exports/web.zip' },
-    format: { type: 'string', default: 'jsonl' }, lang: { type: 'string' }, attributes: { type: 'string' }
+    format: { type: 'string', default: 'jsonl' }, lang: { type: 'string' }, attributes: { type: 'string' },
+    name: { type: 'string', default: 'cli' }, profile: { type: 'string' }
   }
 })
 
@@ -44,6 +48,8 @@ try {
     }
     case 'create': console.log(`client créé : ${(await createTenant(code)).database}`); break
     case 'drop': await dropTenant(code); console.log(`client « ${code} » supprimé`); break
+    case 'token': console.log(await createToken(code, a.name, a.profile ?? null)); break
+    case 'revoke': console.log(`${await revokeToken(code, a.name)} jeton(s) révoqué(s)`); break
     case 'migrate': {
       if (a.tenant) {
         await ensureCatalog()

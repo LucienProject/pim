@@ -1,4 +1,5 @@
 import type { Attribute, Model, Value } from './model.ts'
+import { InvalidError } from './errors.ts'
 
 /** Filtre enregistré sur un nœud. Les attributs y sont référencés par identifiant. */
 export type Filter =
@@ -12,6 +13,35 @@ export type Filter =
   | { attr: number; locale?: number; op: 'in'; value: Value[] }
   | { attr: number; locale?: number; op: 'between'; min?: Value; max?: Value }
   | { attr: number; locale?: number; op: 'exists' }
+
+/** Le même filtre, écrit avec des codes : c'est la forme exposée par l'API. */
+export type CodeFilter =
+  | { all: CodeFilter[] }
+  | { any: CodeFilter[] }
+  | { not: CodeFilter }
+  | { type: string }
+  | { category: string }
+  | { attr: string; locale?: string; op: 'eq'; value: Value }
+  | { attr: string; locale?: string; op: 'in'; value: Value[] }
+  | { attr: string; locale?: string; op: 'between'; min?: Value; max?: Value }
+  | { attr: string; locale?: string; op: 'exists' }
+
+/** Codes -> identifiants. Un code inconnu est une erreur de l'appelant. */
+export function resolveFilter(model: Model, f: CodeFilter): Filter {
+  const find = <T>(map: Map<string, T>, code: string, what: string): T => {
+    const x = map.get(code)
+    if (!x) throw new InvalidError(`${what} « ${code} » inconnu(e)`)
+    return x
+  }
+  if ('all' in f) return { all: f.all.map((x) => resolveFilter(model, x)) }
+  if ('any' in f) return { any: f.any.map((x) => resolveFilter(model, x)) }
+  if ('not' in f) return { not: resolveFilter(model, f.not) }
+  if ('type' in f) return { type: find(model.byCode.types, f.type, 'type de document').id }
+  if ('category' in f) return { category: find(model.byCode.categories, f.category, 'nœud').id }
+  const attr = find(model.byCode.attributes, f.attr, 'attribut').id
+  const locale = f.locale === undefined ? undefined : find(model.byCode.locales, f.locale, 'langue').id
+  return { ...f, attr, ...(locale === undefined ? {} : { locale }) } as Filter
+}
 
 export const MAX_KEYWORD = 256
 
@@ -45,22 +75,22 @@ export function compile(model: Model, f: Filter): object {
   }
   if ('not' in f) return { bool: { must_not: [compile(model, f.not)] } }
   if ('type' in f) {
-    if (!model.types.has(f.type)) throw new Error(`type de document ${f.type} supprimé`)
+    if (!model.types.has(f.type)) throw new InvalidError(`type de document ${f.type} supprimé`)
     return { term: { type_id: f.type } }
   }
   if ('category' in f) {
-    if (!model.categories.has(f.category)) throw new Error(`nœud ${f.category} supprimé`)
+    if (!model.categories.has(f.category)) throw new InvalidError(`nœud ${f.category} supprimé`)
     return { term: { category: f.category } }
   }
-  if (!('attr' in f)) throw new Error(`filtre inconnu : ${JSON.stringify(f)}`)
+  if (!('attr' in f)) throw new InvalidError(`filtre inconnu : ${JSON.stringify(f)}`)
 
   const a = model.attributes.get(f.attr)
-  if (!a) throw new Error(`attribut ${f.attr} supprimé`)
-  if (!a.filterable) throw new Error(`attribut « ${a.code} » non filtrable`)
+  if (!a) throw new InvalidError(`attribut ${f.attr} supprimé`)
+  if (!a.filterable) throw new InvalidError(`attribut « ${a.code} » non filtrable`)
   if (a.localizable !== (f.locale !== undefined)) {
-    throw new Error(`attribut « ${a.code} » : langue ${a.localizable ? 'obligatoire' : 'interdite'}`)
+    throw new InvalidError(`attribut « ${a.code} » : langue ${a.localizable ? 'obligatoire' : 'interdite'}`)
   }
-  if (f.locale !== undefined && !model.locales.has(f.locale)) throw new Error(`langue ${f.locale} supprimée`)
+  if (f.locale !== undefined && !model.locales.has(f.locale)) throw new InvalidError(`langue ${f.locale} supprimée`)
 
   const field = `f.${fieldKey(f.attr, f.locale)}`
   switch (f.op) {
@@ -69,7 +99,7 @@ export function compile(model: Model, f: Filter): object {
     case 'exists': return { exists: { field } }
     case 'between': {
       if (a.data_type !== 'number' && a.data_type !== 'date') {
-        throw new Error(`attribut « ${a.code} » : intervalle réservé aux nombres et aux dates`)
+        throw new InvalidError(`attribut « ${a.code} » : intervalle réservé aux nombres et aux dates`)
       }
       // Un champ "flattened" exige deux bornes, sinon la plage déborderait sur l'attribut voisin.
       return { range: { [field]: {
@@ -77,6 +107,6 @@ export function compile(model: Model, f: Filter): object {
         lte: f.max === undefined ? '~' : encode(a, f.max)
       } } }
     }
-    default: throw new Error(`opérateur inconnu : ${JSON.stringify(f)}`)
+    default: throw new InvalidError(`opérateur inconnu : ${JSON.stringify(f)}`)
   }
 }
