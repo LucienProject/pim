@@ -285,3 +285,23 @@ test("deux indexeurs simultanés vident l'outbox sans perte et le mapping reste 
   const mapping = await es('GET', `/${t1.index}/_mapping`)
   assert.deepEqual(Object.keys(mapping[t1.index].mappings.properties).sort(), ['category', 'f', 'product_id', 'type_id', 'version'])
 })
+
+test("le cache du modèle suit les changements, et oublie ceux d'une transaction annulée", async () => {
+  const { loadModel } = await import('../src/model.ts')
+  const first = await withTenant(t1, loadModel)
+  assert.equal(await withTenant(t1, loadModel), first, 'modèle inchangé : même objet, sans relecture')
+  // Renommé puis annulé : le modèle lu entre-temps ne doit jamais ressortir.
+  await assert.rejects(withTenant(t1, async (c) => {
+    await c.query(`UPDATE attribute SET code = 'temporaire' WHERE id = $1`, [A.color])
+    assert.equal((await loadModel(c)).attributes.get(A.color)!.code, 'temporaire')
+    throw new Error('annulé')
+  }), /annulé/)
+  assert.equal((await withTenant(t1, loadModel)).attributes.get(A.color)!.code, 'color')
+  // Validé : visible tout de suite, y compris par une autre connexion.
+  await withTenant(t1, (c) => c.query(`UPDATE attribute SET code = 'couleur' WHERE id = $1`, [A.color]))
+  try {
+    assert.equal((await withTenant(t1, loadModel)).attributes.get(A.color)!.code, 'couleur')
+  } finally {
+    await withTenant(t1, (c) => c.query(`UPDATE attribute SET code = 'color' WHERE id = $1`, [A.color]))
+  }
+})

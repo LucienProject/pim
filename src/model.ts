@@ -23,7 +23,25 @@ export type Model = {
 /** Langue des valeurs non traduites. */
 export const NO_LOCALE = 0
 
+/** Dernier modèle lu, par base. Partagé : à ne jamais modifier. */
+const cache = new Map<string, { key: string; model: Model }>()
+
+/**
+ * Modèle de données du client, relu seulement s'il a changé. La clé combine le compteur model_version
+ * (avancé par déclencheur à chaque écriture du modèle) et la transaction qui l'a écrit en dernier (xmin) :
+ * un modèle lu dans une transaction ensuite annulée ne peut pas être resservi, son xmin n'étant jamais visible.
+ */
 export async function loadModel(c: pg.ClientBase): Promise<Model> {
+  const database = (c as pg.ClientBase & { database: string }).database
+  const { rows: [v] } = await c.query<{ key: string }>(`SELECT n || ':' || xmin AS key FROM model_version`)
+  const hit = cache.get(database)
+  if (v && hit?.key === v.key) return hit.model
+  const model = await readModel(c)
+  if (v) cache.set(database, { key: v.key, model })
+  return model
+}
+
+async function readModel(c: pg.ClientBase): Promise<Model> {
   const attributes = await c.query<Attribute>('SELECT id, code, data_type, localizable, filterable FROM attribute')
   const locales = await c.query<Locale>('SELECT id, code, fallback_id FROM locale ORDER BY id')
   const types = await c.query<{ id: number; code: string; kind: 'product' | 'category' }>('SELECT id, code, kind FROM document_type ORDER BY id')

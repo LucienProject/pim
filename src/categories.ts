@@ -53,8 +53,8 @@ export async function createCategory(t: Tenant, input: CategoryInput): Promise<C
       `INSERT INTO category (parent_id, code, position, active, labels, document_type_id) VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING ${COLUMNS}`,
       [parentId(model, input.parent ?? null), input.code, input.position ?? 0, input.active ?? true, input.labels ?? {}, typeId(model, input.type ?? null)])
-    model.categories.set(r!.id, { id: r!.id, parent_id: r!.parent_id, code: r!.code })
-    return summary(model, r!)
+    // Le modèle est partagé (cache) : on le relit, il inclut maintenant le nouveau nœud.
+    return summary(await loadModel(c), r!)
   })
 }
 

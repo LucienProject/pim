@@ -32,3 +32,7 @@ export async function listAttributes(t: Tenant, after = 0, limit = 500) {
     return { items: rows.map(({ id, ...a }) => a), next: rows.length === limit ? String(rows.at(-1)!.id) : null }
   })
 }
+
+export async function listChannels(t: Tenant) {
+  return withTenant(t, async (c) => (await c.query<{ code: string }>('SELECT code FROM channel ORDER BY code')).rows)
+}

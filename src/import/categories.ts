@@ -182,7 +182,6 @@ async function save(c: pg.ClientBase, model: Model, n: Node, ex: Existing | unde
       [next.parent_id, n.code, next.position, next.active, next.labels, next.document_type_id])
     id = r!.id
     ids.set(n.code, id)
-    model.categories.set(id, { id, parent_id: next.parent_id, code: n.code })
     outcome = 'created'
   } else {
     id = ex.id

@@ -95,13 +95,13 @@ curl -H "Authorization: Bearer pim_…" localhost:3000/v1/products/SKU-00000005
 
 | Route | Rôle |
 |---|---|
-| `GET /v1/health` | Santé du service, sans jeton |
-| `GET /v1/locales`, `/document-types`, `/document-types/:code`, `/attributes` | Modèle de données (attributs par pages) |
+| `GET /v1/health`, `GET /v1/openapi.json` | Santé du service et description OpenAPI 3.1, sans jeton |
+| `GET /v1/locales`, `/document-types`, `/document-types/:code`, `/attributes`, `/channels` | Modèle de données (attributs par pages) et canaux |
 | `GET/PATCH/DELETE /v1/products/:code`, `POST /v1/products` | Fiche produit : valeurs, traductions, nœud interne |
 | `POST /v1/products/search` | Filtre écrit avec des codes, pages de 1 000 au plus (`next` → `after`) |
 | `GET/POST /v1/categories`, `GET/PATCH/DELETE /v1/categories/:code` | Arborescence interne et attributs des nœuds |
 | `POST /v1/channels/:code/exports` | Lance un export de canal (202), sans attendre |
-| `GET /v1/exports/:id`, `GET /v1/exports/:id/file` | Suivi de l'export, puis archive ZIP |
+| `GET /v1/exports`, `GET /v1/exports/:id`, `GET /v1/exports/:id/file` | Exports récents, suivi, puis archive ZIP |
 
 - **Jetons** : chaque jeton ouvre un client, avec ou sans profil d'accès ; seule son empreinte SHA-256
   est gardée dans l'annuaire (`catalog.api_token`). `revoke --name …` le révoque.
@@ -118,12 +118,20 @@ Mesuré sur le client de 500 000 produits × 30 langues, serveur HTTP réel, app
 
 | Appel | Médiane | p95 |
 |---|---|---|
-| `GET /products/:code` | 7,2 ms | 14,0 ms |
-| `POST /products/search` (branche + couleur, 50 résultats) | 9,2 ms | 15,9 ms |
-| `PATCH /products/:code` (une valeur) | 8,3 ms | 15,2 ms |
+| `GET /products/:code` | 1,6 ms | 2,3 ms |
+| `POST /products/search` (branche + couleur, 50 résultats) | 2,3 ms | 3,6 ms |
+| `PATCH /products/:code` (une valeur) | 2,4 ms | 2,8 ms |
 
-L'essentiel de ce temps est le rechargement du modèle (10 000 attributs) à chaque requête : le garder
-en mémoire par client, avec invalidation, est la première optimisation à faire.
+Sans cache du modèle, ces appels prenaient 7 à 9 ms (relecture des 10 000 attributs à chaque requête).
+
+- **Cache du modèle** ([src/model.ts](src/model.ts)) : langues, attributs, types et nœuds sont gardés en
+  mémoire par client. Chaque écriture de ces tables avance un compteur en base (`model_version`, par
+  déclencheur) ; une requête lit ce compteur et ne recharge le modèle que s'il a changé. Plusieurs
+  processus d'API restent donc cohérents, et un modèle lu dans une transaction annulée n'est jamais
+  resservi (la clé inclut la transaction auteur du compteur).
+- **OpenAPI** : `GET /v1/openapi.json`, produit depuis les schémas zod des requêtes et des réponses
+  ([src/api/openapi.ts](src/api/openapi.ts)). Les tests vérifient que chaque route du serveur y figure (et
+  inversement), et que chaque réponse reçue respecte le schéma annoncé pour son statut.
 
 ## Import CSV/Excel
 
@@ -164,7 +172,7 @@ curl -X POST -H "Authorization: Bearer pim_…" -H "Content-Type: text/csv" \
   chaque ligne 23 s, création dans un client vide 17 s, soit 9 000 à 17 000 lignes par seconde. Seules
   les langues du fichier (et leurs langues de repli) sont relues ; l'indexation suit par l'outbox.
 - **API** : `POST /v1/imports` (corps = le fichier), `PATCH /v1/imports/:id`, `POST /v1/imports/:id/run`
-  (202), `GET /v1/imports/:id`, `GET /v1/imports/:id/errors` (CSV). Réservé à l'accès complet.
+  (202), `GET /v1/imports` (récents), `GET /v1/imports/:id`, `GET /v1/imports/:id/errors` (CSV). Réservé à l'accès complet.
 
 ## Démarrer
 
@@ -227,9 +235,7 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   ni ne déplace de nœud ; le prototype passe par SQL.
 - Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
   PIM) attendent la gestion des médias.
-- Pas de description OpenAPI de l'API : elle sera nécessaire pour générer le client du front.
 - Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
-- Le modèle de données est relu à chaque requête (voir les mesures de l'API).
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé aux jetons à
   accès complet, et tourne lui aussi dans le processus de l'API.
 - La recherche plein texte, l'Excel à plat et l'interface ne sont pas faits.

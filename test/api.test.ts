@@ -12,7 +12,8 @@ process.env.PIM_EXPORTS = exportsDir
 process.env.PIM_IMPORTS = join(exportsDir, 'imports')
 // Chemin calculé : dist/ n'a pas de déclarations de types, on reprend celles des sources.
 const dist = (path: string) => import(new URL(`../dist/${path}`, import.meta.url).href)
-const { createApp } = await dist('api/app.js') as typeof import('../src/api/app.ts')
+const { createApp, registeredRoutes } = await dist('api/app.js') as typeof import('../src/api/app.ts')
+const { openApiDocument, responsesOf, ROUTES } = await dist('api/openapi.js') as typeof import('../src/api/openapi.ts')
 const { withTenant } = await dist('db.js') as typeof import('../src/db.ts')
 const { reindex } = await dist('indexer.js') as typeof import('../src/indexer.ts')
 const { categoryOf, productOf, seed } = await dist('seed.js') as typeof import('../src/seed.ts')
@@ -47,12 +48,39 @@ async function call({ method = 'GET', url, body, token = admin, raw, type = 'app
     headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined || raw ? { 'content-type': type } : {}) },
     payload: raw ?? (body === undefined ? undefined : JSON.stringify(body))
   })
-  return { status: r.statusCode, body: r.body ? (r.headers['content-type']?.includes('json') ? r.json() : r.rawPayload) : null }
+  const result = { status: r.statusCode, body: r.body ? (r.headers['content-type']?.includes('json') ? r.json() : r.rawPayload) : null }
+  checkContract(method, url, result.status, result.body)
+  return result
+}
+
+/** Chaque réponse doit correspondre à ce que la description OpenAPI annonce pour cette route et ce statut. */
+function checkContract(method: string, url: string, status: number, body: unknown) {
+  const path = url.split('?')[0]!
+  const route = ROUTES.find((r) => r.method === method.toLowerCase() && new RegExp(`^${r.path.replace(/\{\w+\}/g, '[^/]+')}$`).test(path))
+  if (!route) throw new Error(`route non décrite dans l'OpenAPI : ${method} ${path}`)
+  const responses = responsesOf(route)
+  if (!(status in responses)) throw new Error(`statut ${status} non décrit pour ${method} ${route.path}`)
+  const expected = responses[status]!
+  if (expected === null || typeof expected === 'string') return
+  const r = expected.safeParse(body)
+  if (!r.success) throw new Error(`réponse hors contrat pour ${method} ${route.path} (${status}) : ${r.error.message.slice(0, 500)}`)
 }
 const code = (n: number) => productOf(n, 2, false).code
 const first = (f: (n: number) => boolean) => code(Array.from({ length: N }, (_, n) => n).find(f)!)
 const isShoe = (n: number) => categoryOf(n, N)?.startsWith('shoes_') ?? false
 const isTextile = (n: number) => categoryOf(n, N)?.startsWith('textile_') ?? false
+
+test('la description OpenAPI couvre exactement les routes du serveur', async () => {
+  const described = ROUTES.map((r) => `${r.method.toUpperCase()} ${r.path.replace(/\{(\w+)\}/g, ':$1')}`).sort()
+  const served = [...new Set(registeredRoutes.map((r) => `${r.method} ${r.url}`))].sort()
+  assert.deepEqual(served, described)
+  const doc = (await call({ url: '/openapi.json', token: null })).body
+  assert.equal(doc.openapi, '3.1.0')
+  assert.deepEqual(doc, JSON.parse(JSON.stringify(openApiDocument())))
+  // Toute référence pointe vers un composant existant.
+  const refs = [...JSON.stringify(doc).matchAll(/"\$ref":"#\/components\/schemas\/([^"]+)"/g)].map((m) => m[1]!)
+  assert.deepEqual(refs.filter((r) => !(r in doc.components.schemas)), [])
+})
 
 test('jeton obligatoire, sauf pour la santé du service', async () => {
   assert.deepEqual(await call({ url: '/health', token: null }), { status: 200, body: { status: 'ok' } })

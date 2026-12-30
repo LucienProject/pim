@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query } from '@nestjs/common'
-import { getDocumentType, listAttributes, listDocumentTypes, listLocales } from '../datamodel.ts'
+import { getDocumentType, listAttributes, listChannels, listDocumentTypes, listLocales } from '../datamodel.ts'
 import { Ctx, Public, type Pim } from './context.ts'
+import { openApiDocument } from './openapi.ts'
 import { Page } from './schemas.ts'
 import { Zod } from './zod.pipe.ts'
 
@@ -8,6 +9,9 @@ import { Zod } from './zod.pipe.ts'
 export class ModelController {
   @Public() @Get('health')
   health() { return { status: 'ok' } }
+
+  @Public() @Get('openapi.json')
+  openapi() { return openApiDocument() }
 
   @Get('locales')
   locales(@Ctx() pim: Pim) { return listLocales(pim.tenant) }
@@ -17,6 +21,9 @@ export class ModelController {
 
   @Get('document-types/:code')
   type(@Ctx() pim: Pim, @Param('code') code: string) { return getDocumentType(pim.tenant, code) }
+
+  @Get('channels')
+  channels(@Ctx() pim: Pim) { return listChannels(pim.tenant) }
 
   @Get('attributes')
   attributes(@Ctx() pim: Pim, @Query(new Zod(Page)) q: { after?: string; limit?: number }) {

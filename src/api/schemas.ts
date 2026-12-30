@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import type { CodeFilter } from '../filter.ts'
 
-const Value = z.union([z.string(), z.number(), z.boolean()])
+export const Value = z.union([z.string(), z.number(), z.boolean()])
 const values = {
   /** Valeurs non traduites, par code d'attribut. null efface. */
   values: z.record(z.string(), Value.nullable()).optional(),
@@ -59,7 +59,7 @@ export const ImportUpload = z.strictObject({
   kind: z.enum(['products', 'categories']).default('products'),
   name: z.string().regex(/\.(csv|txt|xlsx)$/i, 'nom de fichier en .csv ou .xlsx attendu')
 })
-const Target = z.union([
+export const Target = z.union([
   z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'ignore']) }),
   z.strictObject({ field: z.literal('label'), locale: z.string() }),
   z.strictObject({ attribute: z.string(), locale: z.string().optional() })
@@ -74,3 +74,51 @@ export const ImportPatch = z.strictObject({
   }).optional()
 })
 export const ImportRun = z.strictObject({ dryRun: z.boolean().optional() })
+
+// ---- Réponses. Décrites en zod comme les requêtes : la description OpenAPI et les tests de contrat en dérivent. ----
+
+const storedValues = z.record(z.string(), Value)
+const storedTranslations = z.record(z.string(), z.record(z.string(), Value))
+const date = z.string().describe('date ISO 8601')
+
+export const Product = z.object({
+  code: z.string(), type: z.string(), category: z.string().nullable(), categoryPath: z.string().nullable(),
+  version: z.number().int(), updatedAt: date, values: storedValues, translations: storedTranslations
+})
+export const SearchResult = z.object({
+  total: z.number().int(),
+  items: z.array(z.object({ code: z.string(), version: z.number().int(), category: z.string().nullable() })),
+  next: z.string().nullable().describe('à renvoyer dans `after` pour la page suivante ; null à la dernière page')
+})
+export const Locale = z.object({ code: z.string(), fallback: z.string().nullable() })
+export const DocumentTypeSummary = z.object({ code: z.string(), kind: z.enum(['product', 'category']), attributes: z.number().int() })
+export const Attribute = z.object({
+  code: z.string(), dataType: z.enum(['text', 'option', 'number', 'boolean', 'date']), localizable: z.boolean(), filterable: z.boolean()
+})
+export const DocumentType = z.object({ code: z.string(), kind: z.enum(['product', 'category']), attributes: z.array(Attribute) })
+export const AttributePage = z.object({ items: z.array(Attribute), next: z.string().nullable() })
+export const Category = z.object({
+  code: z.string(), parent: z.string().nullable(), path: z.string(), position: z.number().int(), active: z.boolean(),
+  labels: z.record(z.string(), z.string()), type: z.string().nullable(), values: storedValues.optional(), translations: storedTranslations.optional()
+})
+export const Channel = z.object({ code: z.string() })
+export const Job = z.object({ id: z.number().int(), status: z.literal('running'), href: z.string() })
+export const Export = z.object({
+  id: z.number().int(), channel: z.string(), status: z.enum(['running', 'done', 'failed']), startedAt: date, finishedAt: date.nullable(),
+  report: z.record(z.string(), z.unknown()).nullable().describe('compteurs et durées, ou { error } en cas d’échec'),
+  file: z.string().nullable()
+})
+const RowError = z.object({ line: z.number().int(), column: z.string().optional(), code: z.string().optional(), message: z.string() })
+const Counts = z.object({ rows: z.number().int(), created: z.number().int(), updated: z.number().int(), unchanged: z.number().int(), failed: z.number().int() })
+export const Import = z.object({
+  id: z.number().int(), kind: z.enum(['products', 'categories']), fileName: z.string(), format: z.enum(['csv', 'xlsx']),
+  status: z.enum(['draft', 'running', 'done', 'failed']), dryRun: z.boolean(),
+  analysis: z.object({
+    header: z.array(z.string()), separator: z.string().optional(), encoding: z.string().optional(),
+    samples: z.array(z.array(z.string())), unknown: z.array(z.string())
+  }),
+  options: ImportPatch.shape.options.unwrap(), mapping: z.record(z.string(), Target), counts: Counts.nullable(), error: z.string().nullable(),
+  createdAt: date, startedAt: date.nullable(), finishedAt: date.nullable(), errors: z.array(RowError).optional().describe('50 premières erreurs')
+})
+export const ImportStarted = Job.extend({ dryRun: z.boolean() })
+export const ApiError = z.object({ error: z.object({ status: z.number().int(), message: z.string() }) })

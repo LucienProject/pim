@@ -139,6 +139,11 @@ export async function getImport(t: Tenant, id: number): Promise<ImportView> {
   })
 }
 
+/** Les 50 imports les plus récents, sans leurs erreurs. */
+export async function listImports(t: Tenant): Promise<ImportView[]> {
+  return withTenant(t, async (c) => (await c.query<RunRow>('SELECT * FROM import_run ORDER BY id DESC LIMIT 50')).rows.map(view))
+}
+
 /** Rapport d'erreurs complet (dans la limite de MAX_ERRORS), au fil de l'eau. */
 export async function* importErrors(t: Tenant, id: number): AsyncGenerator<RowError> {
   await getImport(t, id)

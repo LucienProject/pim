@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises'
 import { Body, Controller, Get, Header, HttpCode, Inject, Param, ParseIntPipe, Patch, Post, Query, StreamableFile } from '@nestjs/common'
 import type { z } from 'zod'
 import { InvalidError } from '../errors.ts'
-import { beginImport, createImport, executeImport, getImport, importErrors, updateImport } from '../import/runs.ts'
+import { beginImport, createImport, executeImport, getImport, importErrors, listImports, updateImport } from '../import/runs.ts'
 import { csvCell } from '../exporter.ts'
 import { Ctx, requireFullAccess, type Pim } from './context.ts'
 import { Jobs } from './jobs.ts'
@@ -31,6 +31,12 @@ export class ImportsController {
     const source = join(await mkdtemp(join(tmpdir(), 'pim-upload-')), 'file')
     await pipeline(body, createWriteStream(source))
     return createImport(pim.tenant, { source, fileName: q.name, kind: q.kind })
+  }
+
+  @Get()
+  list(@Ctx() pim: Pim) {
+    requireFullAccess(pim)
+    return listImports(pim.tenant)
   }
 
   @Get(':id')

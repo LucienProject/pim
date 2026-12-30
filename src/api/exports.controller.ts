@@ -28,6 +28,11 @@ function startExport(jobs: Jobs, t: Tenant, channel: string, o: z.infer<typeof E
   })
 }
 
+const view = (r: RunRow) => ({
+  id: r.id, channel: r.channel, status: r.status, startedAt: r.started_at, finishedAt: r.finished_at,
+  report: r.report, file: r.status === 'done' ? `/v1/exports/${r.id}/file` : null
+})
+
 type RunRow = { id: number; channel: string; status: string; started_at: Date; finished_at: Date | null; report: any }
 
 /** Exports de canal. Ils contiennent tout le canal : réservés à l'accès complet. */
@@ -43,14 +48,19 @@ export class ExportsController {
     return { id, status: 'running', href: `/v1/exports/${id}` }
   }
 
+  @Get('exports')
+  async list(@Ctx() pim: Pim) {
+    requireFullAccess(pim)
+    const { rows } = await withTenant(pim.tenant, (c) => c.query<RunRow>(
+      `SELECT r.id, c.code AS channel, r.status, r.started_at, r.finished_at, r.report
+       FROM export_run r JOIN channel c ON c.id = r.channel_id ORDER BY r.id DESC LIMIT 50`))
+    return rows.map(view)
+  }
+
   @Get('exports/:id')
   async status(@Ctx() pim: Pim, @Param('id', ParseIntPipe) id: number) {
     requireFullAccess(pim)
-    const r = await this.run(pim.tenant, id)
-    return {
-      id: r.id, channel: r.channel, status: r.status, startedAt: r.started_at, finishedAt: r.finished_at,
-      report: r.report, file: r.status === 'done' ? `/v1/exports/${id}/file` : null
-    }
+    return view(await this.run(pim.tenant, id))
   }
 
   @Get('exports/:id/file')

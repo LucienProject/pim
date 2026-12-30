@@ -1,0 +1,139 @@
+// Description OpenAPI 3.1 de l'API, produite à partir des schémas zod (src/api/schemas.ts).
+// Chaque route du serveur doit figurer ici : un test le vérifie dans les deux sens.
+import { z } from 'zod'
+import * as S from './schemas.ts'
+
+type Method = 'get' | 'post' | 'patch' | 'delete'
+type Body = z.ZodType | 'file'
+/** Réponse : un schéma JSON, null (pas de contenu), ou un fichier. */
+type Response = z.ZodType | null | 'zip' | 'csv'
+export type Route = {
+  method: Method; path: string; summary: string; tag: string; public?: true
+  query?: z.ZodObject; body?: Body; responses: Record<number, Response>
+}
+
+const P = {
+  product: { name: 'code', description: 'code produit' },
+  category: { name: 'code', description: 'code du nœud' },
+  type: { name: 'code', description: 'code du type de document' },
+  channel: { name: 'channel', description: 'code du canal' },
+  id: { name: 'id', description: 'numéro' }
+}
+
+export const ROUTES: Route[] = [
+  { method: 'get', path: '/health', summary: 'Santé du service', tag: 'Service', public: true, responses: { 200: z.object({ status: z.literal('ok') }) } },
+  { method: 'get', path: '/openapi.json', summary: 'Cette description', tag: 'Service', public: true, responses: { 200: z.record(z.string(), z.unknown()) } },
+
+  { method: 'get', path: '/locales', summary: 'Langues du client', tag: 'Modèle', responses: { 200: z.array(S.Locale) } },
+  { method: 'get', path: '/document-types', summary: 'Types de document', tag: 'Modèle', responses: { 200: z.array(S.DocumentTypeSummary) } },
+  { method: 'get', path: '/document-types/{code}', summary: 'Type de document et ses attributs', tag: 'Modèle', responses: { 200: S.DocumentType, 404: S.ApiError } },
+  { method: 'get', path: '/attributes', summary: 'Attributs, par pages', tag: 'Modèle', query: S.Page, responses: { 200: S.AttributePage } },
+  { method: 'get', path: '/channels', summary: 'Canaux', tag: 'Modèle', responses: { 200: z.array(S.Channel) } },
+
+  { method: 'post', path: '/products/search', summary: 'Rechercher des produits', tag: 'Produits', body: S.Search, responses: { 200: S.SearchResult, 422: S.ApiError } },
+  { method: 'post', path: '/products', summary: 'Créer un produit', tag: 'Produits', body: S.ProductCreate, responses: { 201: S.Product, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'get', path: '/products/{code}', summary: 'Lire un produit', tag: 'Produits', responses: { 200: S.Product, 404: S.ApiError } },
+  { method: 'patch', path: '/products/{code}', summary: 'Modifier un produit', tag: 'Produits', body: S.ProductPatch, responses: { 200: S.Product, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/products/{code}', summary: 'Supprimer un produit', tag: 'Produits', responses: { 204: null, 404: S.ApiError } },
+
+  { method: 'get', path: '/categories', summary: "Nœuds de l'arborescence interne", tag: 'Arborescence', responses: { 200: z.array(S.Category) } },
+  { method: 'post', path: '/categories', summary: 'Créer un nœud', tag: 'Arborescence', body: S.CategoryCreate, responses: { 201: S.Category, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'get', path: '/categories/{code}', summary: 'Lire un nœud et ses attributs', tag: 'Arborescence', responses: { 200: S.Category, 404: S.ApiError } },
+  { method: 'patch', path: '/categories/{code}', summary: 'Modifier ou déplacer un nœud', tag: 'Arborescence', body: S.CategoryPatch, responses: { 200: S.Category, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/categories/{code}', summary: 'Supprimer un nœud vide', tag: 'Arborescence', responses: { 204: null, 403: S.ApiError, 409: S.ApiError } },
+
+  { method: 'post', path: '/channels/{channel}/exports', summary: "Lancer l'export d'un canal", tag: 'Exports', body: S.ExportStart, responses: { 202: S.Job, 403: S.ApiError, 404: S.ApiError } },
+  { method: 'get', path: '/exports', summary: 'Exports récents', tag: 'Exports', responses: { 403: S.ApiError, 200: z.array(S.Export) } },
+  { method: 'get', path: '/exports/{id}', summary: "Suivre un export", tag: 'Exports', responses: { 403: S.ApiError, 200: S.Export, 404: S.ApiError } },
+  { method: 'get', path: '/exports/{id}/file', summary: "Télécharger l'archive", tag: 'Exports', responses: { 403: S.ApiError, 200: 'zip', 404: S.ApiError, 409: S.ApiError } },
+
+  { method: 'post', path: '/imports', summary: 'Déposer un fichier à importer', tag: 'Imports', query: S.ImportUpload, body: 'file', responses: { 403: S.ApiError, 201: S.Import, 422: S.ApiError } },
+  { method: 'get', path: '/imports', summary: 'Imports récents', tag: 'Imports', responses: { 403: S.ApiError, 200: z.array(S.Import) } },
+  { method: 'get', path: '/imports/{id}', summary: 'Suivre un import', tag: 'Imports', responses: { 403: S.ApiError, 200: S.Import, 404: S.ApiError } },
+  { method: 'patch', path: '/imports/{id}', summary: 'Corriger la correspondance ou les options', tag: 'Imports', body: S.ImportPatch, responses: { 403: S.ApiError, 200: S.Import, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'post', path: '/imports/{id}/run', summary: "Lancer l'import (ou la vérification)", tag: 'Imports', body: S.ImportRun, responses: { 403: S.ApiError, 202: S.ImportStarted, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'get', path: '/imports/{id}/errors', summary: "Rapport d'erreurs complet", tag: 'Imports', responses: { 403: S.ApiError, 200: 'csv', 404: S.ApiError } }
+]
+
+/** Schémas nommés dans components.schemas ; les autres sont décrits sur place. */
+const NAMED: Record<string, z.ZodType> = {
+  Value: S.Value, Filter: S.Filter, Product: S.Product, ProductCreate: S.ProductCreate, ProductPatch: S.ProductPatch,
+  Search: S.Search, SearchResult: S.SearchResult, Locale: S.Locale, DocumentTypeSummary: S.DocumentTypeSummary,
+  Attribute: S.Attribute, DocumentType: S.DocumentType, AttributePage: S.AttributePage, Category: S.Category,
+  CategoryCreate: S.CategoryCreate, CategoryPatch: S.CategoryPatch, Channel: S.Channel, Job: S.Job, ExportStart: S.ExportStart,
+  Export: S.Export, Import: S.Import, ImportPatch: S.ImportPatch, ImportRun: S.ImportRun, ImportStarted: S.ImportStarted,
+  ImportTarget: S.Target, ApiError: S.ApiError
+}
+
+/** Réponses complètes d'une route : celles déclarées, plus 400 (JSON mal formé) et 401 (jeton), communes à toutes. */
+export function responsesOf(r: Route): Record<number, Response> {
+  const all: Record<number, Response> = { ...r.responses }
+  if (r.body && r.body !== 'file') all[400] = S.ApiError
+  if (!r.public) all[401] = S.ApiError
+  return all
+}
+
+let cached: object | undefined
+
+const DESCRIPTIONS: Record<number, string> = {
+  400: 'Corps JSON mal formé', 401: 'Jeton manquant ou invalide', 403: 'Interdit à ce jeton', 404: 'Introuvable',
+  409: 'Conflit : doublon, élément utilisé, version périmée ou tâche en cours', 422: 'Données ou règle refusées'
+}
+
+const operationId = (r: Route) =>
+  `${r.method}${r.path.replace(/\{(\w+)\}/g, 'By_$1').replace(/[^a-zA-Z0-9_]+(.)?/g, (_, c: string | undefined) => c?.toUpperCase() ?? '')}`
+
+export function openApiDocument(): object {
+  if (cached) return cached
+  // Tous les schémas JSON des routes deviennent des composants : nommés (NAMED), ou d'après la route.
+  const registry = z.registry<{ id: string }>()
+  const ids = new Map<z.ZodType, string>()
+  const name = (schema: z.ZodType, id: string) => { if (!ids.has(schema)) { ids.set(schema, id); registry.add(schema, { id }) } }
+  for (const [id, schema] of Object.entries(NAMED)) name(schema, id)
+  for (const r of ROUTES) {
+    if (r.body && r.body !== 'file') name(r.body, `${operationId(r)}Body`)
+    for (const [status, res] of Object.entries(r.responses)) if (res && typeof res !== 'string') name(res, `${operationId(r)}${status}`)
+  }
+  const ref = (id: string) => `#/components/schemas/${id}`
+  const { schemas } = z.toJSONSchema(registry, { uri: ref, io: 'input' }) as { schemas: Record<string, any> }
+  for (const s of Object.values(schemas)) { delete s.$schema; delete s.$id }
+  const json = (s: z.ZodType) => ({ $ref: ref(ids.get(s)!) })
+  /** Paramètre de requête : schéma simple, décrit sur place. */
+  const inline = (s: z.ZodType) => { const { $schema, ...rest } = z.toJSONSchema(s, { io: 'input' }) as any; return rest }
+
+  const paths: Record<string, Record<string, object>> = {}
+  for (const r of ROUTES) {
+    const params = [...r.path.matchAll(/\{(\w+)\}/g)].map(([, name]) => {
+      const p = Object.values(P).find((x) => x.name === name)!
+      return { name, in: 'path', required: true, description: p.description, schema: name === 'id' ? { type: 'integer' } : { type: 'string' } }
+    })
+    const query = r.query ? Object.entries(r.query.shape).map(([name, s]) => ({
+      name, in: 'query', required: !(s as z.ZodType).safeParse(undefined).success, schema: inline(s as z.ZodType)
+    })) : []
+    const body = r.body === undefined ? undefined : r.body === 'file'
+      ? { required: true, content: Object.fromEntries(['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream']
+          .map((t) => [t, { schema: { type: 'string', format: 'binary' } }])) }
+      : { required: true, content: { 'application/json': { schema: json(r.body) } } }
+    const responses: Record<string, object> = Object.fromEntries(Object.entries(responsesOf(r)).map(([status, res]) => [status,
+      res === null ? { description: 'Sans contenu' }
+      : res === 'zip' ? { description: 'Archive ZIP', content: { 'application/zip': { schema: { type: 'string', format: 'binary' } } } }
+      : res === 'csv' ? { description: 'Fichier CSV', content: { 'text/csv': { schema: { type: 'string' } } } }
+      : { description: DESCRIPTIONS[Number(status)] ?? 'Succès', content: { 'application/json': { schema: json(res) } } }]))
+    ;(paths[r.path] ??= {})[r.method] = {
+      summary: r.summary, tags: [r.tag], operationId: operationId(r),
+      ...(r.public ? { security: [] } : {}),
+      ...(params.length || query.length ? { parameters: [...params, ...query] } : {}),
+      ...(body ? { requestBody: body } : {}),
+      responses
+    }
+  }
+  cached = {
+    openapi: '3.1.0',
+    info: { title: 'API PIM', version: '1', description: 'API publique du PIM. Toutes les données sont désignées par leur code, jamais par un identifiant interne.' },
+    servers: [{ url: '/v1' }],
+    components: { schemas, securitySchemes: { jeton: { type: 'http', scheme: 'bearer', description: 'Jeton créé par `node src/cli.ts token`' } } },
+    security: [{ jeton: [] }],
+    paths
+  }
+  return cached
+}
