@@ -16,7 +16,7 @@ const { exportChannel, csvCell } = await import('../src/exporter.ts')
 const { sortableNumber } = await import('../src/filter.ts')
 const { drainOutbox, reindex } = await import('../src/indexer.ts')
 const { deleteProduct, updateProduct } = await import('../src/products.ts')
-const { A, LOCALES, productOf, seed } = await import('../src/seed.ts')
+const { A, categoryOf, categoryPathOf, LOCALES, productOf, seed } = await import('../src/seed.ts')
 const { closeTenants, createTenant, dropTenant, openTenant } = await import('../src/tenants.ts')
 
 const N = 2000
@@ -67,7 +67,7 @@ test('échappement CSV', () => {
 })
 
 test('chaque nœud dynamique contient exactement les produits attendus', async () => {
-  const all = Array.from({ length: N }, (_, i) => productOf(i, 2, i >= N - EXTREMES))
+  const all = Array.from({ length: N }, (_, i) => ({ ...productOf(i, 2, i >= N - EXTREMES), category: categoryOf(i, N) }))
   const expected = (f: (p: (typeof all)[number]) => boolean) => all.filter(f).map((p) => p.code).sort()
   const { report, files } = await run()
 
@@ -78,8 +78,10 @@ test('chaque nœud dynamique contient exactement les produits attendus', async (
     && p.values[0]![A.inStock] === true && !['opt_0', 'opt_1'].includes(p.values[0]![A.status] as string)))
   const frBE = LOCALES.indexOf('fr_BE') + 1
   assert.deepEqual(members(files, 'cuir_belgique'), expected((p) => (p.values[frBE] ?? p.values[2]!)[A.material] === 'cuir'))
+  // Branche interne « textile » : ses produits sont rangés dans la feuille textile_1, un niveau plus bas.
+  assert.deepEqual(members(files, 'branche_textile'), expected((p) => p.typeId === 2 && p.category !== null))
   assert.equal(members(files, 'selection').length, 100)
-  for (const node of ['petits_prix', 'nouveautes', 'cuir_belgique']) assert.ok(members(files, node).length > 0, node)
+  for (const node of ['petits_prix', 'nouveautes', 'cuir_belgique', 'branche_textile']) assert.ok(members(files, node).length > 0, node)
 
   const tree = lines(files['arborescence.csv']!)
   assert.equal(tree.length, report.nodes)
@@ -99,6 +101,7 @@ test('chaque produit sort une seule fois, avec ses valeurs et ses langues de rep
   const name = source.values[2]![A.name]
   assert.deepEqual(products.find((p) => p.code === source.code), {
     code: source.code,
+    category: categoryPathOf(5, N),
     values: { color: source.values[0]![A.color], price: source.values[0]![A.price] },
     translations: { fr_FR: { name }, fr_BE: { name } }
   })
@@ -107,10 +110,10 @@ test('chaque produit sort une seule fois, avec ses valeurs et ses langues de rep
 test('format CSV : une colonne par attribut et par langue', async () => {
   const { files } = await run({ format: 'csv', locales: ['fr_FR', 'fr_BE'], attributes: ['color', 'name'] })
   const csv = files['produits_shoes.csv']!
-  assert.equal(csv.split('\r\n')[0], '\uFEFFcode,color,name[fr_FR],name[fr_BE]')
+  assert.equal(csv.split('\r\n')[0], '\uFEFFcode,category,color,name[fr_FR],name[fr_BE]')
   const p = productOf(5, 2, false)
   const name = p.values[2]![A.name]
-  assert.ok(lines(csv).includes([p.code, p.values[0]![A.color], name, name].join(',')))
+  assert.ok(lines(csv).includes([p.code, 'pim/shoes/shoes_1', p.values[0]![A.color], name, name].join(',')))
 })
 
 test('une modification met à jour index, historique et différentiel', async () => {
@@ -280,5 +283,5 @@ test("deux indexeurs simultanés vident l'outbox sans perte et le mapping reste 
   const r = await es('POST', `/${t1.index}/_count`, { query: { term: { 'f.a2': 'opt_unique' } } })
   assert.equal(r.count, 40)
   const mapping = await es('GET', `/${t1.index}/_mapping`)
-  assert.deepEqual(Object.keys(mapping[t1.index].mappings.properties).sort(), ['f', 'product_id', 'type_id', 'version'])
+  assert.deepEqual(Object.keys(mapping[t1.index].mappings.properties).sort(), ['category', 'f', 'product_id', 'type_id', 'version'])
 })

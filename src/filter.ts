@@ -6,6 +6,8 @@ export type Filter =
   | { any: Filter[] }
   | { not: Filter }
   | { type: number }
+  /** Branche de l'arborescence interne, sous-nœuds compris. */
+  | { category: number }
   | { attr: number; locale?: number; op: 'eq'; value: Value }
   | { attr: number; locale?: number; op: 'in'; value: Value[] }
   | { attr: number; locale?: number; op: 'between'; min?: Value; max?: Value }
@@ -45,6 +47,10 @@ export function compile(model: Model, f: Filter): object {
   if ('type' in f) {
     if (!model.types.has(f.type)) throw new Error(`type de document ${f.type} supprimé`)
     return { term: { type_id: f.type } }
+  }
+  if ('category' in f) {
+    if (!model.categories.has(f.category)) throw new Error(`nœud ${f.category} supprimé`)
+    return { term: { category: f.category } }
   }
   if (!('attr' in f)) throw new Error(`filtre inconnu : ${JSON.stringify(f)}`)
 

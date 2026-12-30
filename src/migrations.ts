@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { PREFIX, withAdmin } from './db.ts'
+import { syncMapping } from './es.ts'
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../db/migrations', import.meta.url))
 const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/
@@ -104,11 +105,14 @@ async function apply(c: pg.Client, m: Migration): Promise<void> {
 /** Migre un client et recopie sa version dans l'annuaire, même après un échec partiel. */
 export async function migrateTenant(code: string, migrations?: Migration[]): Promise<Outcome> {
   const list = migrations ?? await loadMigrations()
-  const row = (await withAdmin(PREFIX, (c) => c.query<{ database: string }>(
-    'SELECT database FROM catalog.tenant WHERE code = $1', [code]))).rows[0]
+  const row = (await withAdmin(PREFIX, (c) => c.query<{ database: string; search_index: string }>(
+    'SELECT database, search_index FROM catalog.tenant WHERE code = $1', [code]))).rows[0]
   if (!row) throw new Error(`client « ${code} » introuvable`)
   try {
-    return { code, ...await migrateDatabase(row.database, list) }
+    const outcome = { code, ...await migrateDatabase(row.database, list) }
+    // L'index suit le code : les champs nouveaux sont ajoutés (Elasticsearch n'accepte que des ajouts).
+    await syncMapping(row.search_index)
+    return outcome
   } finally {
     await withAdmin(row.database, async (c) => {
       const exists = (await c.query(`SELECT to_regclass('migration.applied') AS t`)).rows[0].t

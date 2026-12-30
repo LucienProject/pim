@@ -72,6 +72,21 @@ function valueOf(a: Attribute, r: () => number): Value {
 /** 40 % de chaussures et 15 % par autre type : à 500 000 produits, un type atteint le plafond de 200 000. */
 export const typeOf = (n: number) => (n % 20 < 8 ? 1 : 2 + Math.floor(((n % 20) - 8) / 3))
 
+/** Type de nœud de l'arborescence interne, avec ses propres attributs. */
+export const CATEGORY_TYPE = { id: TYPES.length + 1, code: 'rayon', attributes: [A.name, A.description, A.status] }
+/** Feuilles d'un type : environ 800 produits chacune, sous le plafond de 1 000. */
+export const leavesOf = (typeId: number, products: number) => Math.max(1, Math.ceil(products * (typeId === 1 ? 0.4 : 0.15) / 800))
+/** Feuille du produit n° `n`, ou null : 2 % des produits ne sont pas rangés. */
+export function categoryOf(n: number, products: number): string | null {
+  if (n % 50 === 49) return null
+  const type = typeOf(n)
+  return `${TYPES[type - 1]}_${((Math.imul(n, 2654435761) >>> 0) % leavesOf(type, products)) + 1}`
+}
+export const categoryPathOf = (n: number, products: number) => {
+  const leaf = categoryOf(n, products)
+  return leaf && `pim/${TYPES[typeOf(n) - 1]}/${leaf}`
+}
+
 /** Produit déterministe n° `n` : 80 valeurs simples et 20 valeurs traduites, ou tout pour un cas extrême. */
 export function productOf(n: number, localeCount: number, extreme: boolean) {
   const r = random(n)
@@ -104,9 +119,29 @@ async function model(c: pg.Client): Promise<void> {
     await c.query('INSERT INTO document_type_attribute SELECT $1, a, o FROM unnest($2::int[]) WITH ORDINALITY u(a, o)',
       [i + 1, attributesOfType(i + 1)])
   }
+  await c.query(`INSERT INTO document_type (id, code, kind) VALUES ($1, $2, 'category')`, [CATEGORY_TYPE.id, CATEGORY_TYPE.code])
+  await c.query('INSERT INTO document_type_attribute SELECT $1, a, o FROM unnest($2::int[]) WITH ORDINALITY u(a, o)',
+    [CATEGORY_TYPE.id, CATEGORY_TYPE.attributes])
 }
 
-async function channel(c: pg.Client, firstId: number, products: number): Promise<void> {
+/** Arborescence interne : pim > un nœud par type > feuilles. Renvoie l'identifiant de chaque nœud par code. */
+async function categories(c: pg.Client, products: number): Promise<Map<string, number>> {
+  const ids = new Map<string, number>()
+  const add = async (code: string, parent: string | null, position: number) => {
+    const { rows: [r] } = await c.query<{ id: number }>(
+      `INSERT INTO category (parent_id, code, position, labels, document_type_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [parent && ids.get(parent), code, position, { fr_FR: `Rayon ${code}`, en_US: `Shelf ${code}` }, CATEGORY_TYPE.id])
+    ids.set(code, r!.id)
+  }
+  await add('pim', null, 0)
+  for (const [i, type] of TYPES.entries()) {
+    await add(type, 'pim', i)
+    for (let k = 1; k <= leavesOf(i + 1, products); k++) await add(`${type}_${k}`, type, k)
+  }
+  return ids
+}
+
+async function channel(c: pg.Client, firstId: number, products: number, categoryIds: Map<string, number>): Promise<void> {
   const channelId = (await c.query<{ id: number }>(
     `INSERT INTO channel (code) VALUES ('web') RETURNING id`)).rows[0]!.id
   let position = 0
@@ -146,6 +181,8 @@ async function channel(c: pg.Client, firstId: number, products: number): Promise
   await node('nouveautes', root, narrow(0.05, { all: [
     { attr: A.launch, op: 'between', min: '2026-01-01' }, { attr: A.inStock, op: 'eq', value: true },
     { not: { attr: A.status, op: 'in', value: ['opt_0', 'opt_1'] } }] }))
+  // Branche de l'arborescence interne : les produits des feuilles textile_*, sans filtre sur leurs valeurs.
+  await node('branche_textile', root, narrow(0.147, { category: categoryIds.get('textile')! }))
   // fr_BE n'est jamais rempli : ce nœud vérifie la langue de repli.
   await node('cuir_belgique', root, narrow(0.05, { attr: A.material, locale: LOCALES.indexOf('fr_BE') + 1, op: 'eq', value: 'cuir' }))
   const manual = await node('selection', root, null)
@@ -161,10 +198,11 @@ export async function seed(o: SeedOptions, log: (m: string) => void = () => {}):
   const tenant = await createTenant(o.tenant)
   await withAdmin(tenant.database, (c) => withAdmin(tenant.database, async (c2) => {
     await model(c)
+    const categoryIds = await categories(c, o.products)
     const first = (await c.query<{ id: number }>('SELECT coalesce(max(id), 0) + 1 AS id FROM product')).rows[0]!.id
     // Données générées cohérentes : on évite des millions de contrôles de clé étrangère.
     for (const x of [c, c2]) await x.query('SET session_replication_role = replica')
-    const products = c.query(copy.from('COPY product (id, document_type_id, code) FROM STDIN'))
+    const products = c.query(copy.from('COPY product (id, document_type_id, code, category_id) FROM STDIN'))
     const values = c2.query(copy.from('COPY product_values (product_id, locale_id, values) FROM STDIN'))
     const done = Promise.all([finished(products), finished(values)])
     done.catch(() => {}) // l'erreur est relancée par le await final
@@ -174,7 +212,8 @@ export async function seed(o: SeedOptions, log: (m: string) => void = () => {}):
     for (let i = 0; i < o.products; i++) {
       const id = first + i
       const d = productOf(i, o.locales, i >= o.products - o.extremes)
-      p += `${id}\t${d.typeId}\t${d.code}\n`
+      const leaf = categoryOf(i, o.products)
+      p += `${id}\t${d.typeId}\t${d.code}\t${leaf === null ? '\\N' : categoryIds.get(leaf)}\n`
       // Les valeurs générées ne contiennent ni tabulation, ni retour à la ligne, ni antislash.
       for (let l = 0; l < d.values.length; l++) v += `${id}\t${l}\t${JSON.stringify(d.values[l])}\n`
       if (v.length > 1 << 20) { await send(products, p); await send(values, v); p = v = '' }
@@ -190,7 +229,7 @@ export async function seed(o: SeedOptions, log: (m: string) => void = () => {}):
     await c.query(`INSERT INTO product_count SELECT coalesce(document_type_id, 0), count(*) FROM product
                    GROUP BY GROUPING SETS ((), (document_type_id))`)
     if (o.products) await c.query(`SELECT setval(pg_get_serial_sequence('product', 'id'), $1)`, [first + o.products - 1])
-    await channel(c, first, o.products)
+    await channel(c, first, o.products, categoryIds)
     await c.query('ANALYZE')
   }))
   return tenant

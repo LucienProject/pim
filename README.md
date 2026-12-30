@@ -54,6 +54,32 @@ node src/cli.ts migrate --tenant acme    # un seul client
   changements compatibles avec le code déjà déployé (ajouter une colonne, puis l'utiliser ; ne la
   supprimer qu'une version plus tard), car les clients sont migrés l'un après l'autre.
 
+## Arborescence interne
+
+Une seule arborescence par client ([db/migrations/0002_categories.sql](db/migrations/0002_categories.sql)),
+distincte des canaux, avec les règles de l'ancien PIM :
+
+| Règle | Garantie par |
+|---|---|
+| Un produit occupe au plus un nœud | La colonne `product.category_id` |
+| Seules les feuilles reçoivent des produits | Déclencheurs, dans les deux sens (produit rangé, sous-nœud ajouté) |
+| 1 000 produits au plus par nœud | Déclencheur, avec verrou sur le nœud |
+| Pas de boucle | Déclencheur ; les déplacements passent l'un après l'autre |
+| Pas de suppression d'un nœud occupé | Clés étrangères `RESTRICT` : rien ne disparaît en cascade |
+| Nœuds manuels uniquement | Pas de filtre sur un nœud interne : les filtres restent aux canaux |
+
+- **Indexation** : chaque produit porte dans Elasticsearch son nœud et tous ses ancêtres. Filtrer une
+  branche inclut donc ses sous-nœuds, en une seule clause. Déplacer un nœud remet tous les produits de
+  sa branche dans l'outbox, dans la même transaction.
+- **Canaux** : le filtre `{ "category": <id> }` reprend une branche interne dans un nœud de canal.
+- **Attributs des nœuds** : un nœud a un type de document de nature `category`, avec ses attributs
+  propres (`updateCategory`). Une clé étrangère empêche de mélanger types de produit et types de nœud.
+- **Droits par branche** ([src/access.ts](src/access.ts)) : un profil (`access_profile`) voit et modifie
+  les produits rangés sous ses branches. Les produits non rangés sont réservés aux profils à accès
+  complet (`all_categories`). La recherche ([src/search.ts](src/search.ts)) ajoute la clause du profil,
+  et les écritures (`updateProduct`, `classifyProduct`, `deleteProduct`) la vérifient.
+- **Ranger un produit** : `classifyProduct`, qui inscrit l'ancien et le nouveau chemin dans l'historique.
+
 ## Démarrer
 
 Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans compilation.
@@ -80,7 +106,7 @@ Toutes les commandes acceptent `--tenant <code>` (par défaut `demo`).
 |---|---|
 | `arborescence.csv` | Tous les nœuds, y compris vides : parent, chemin, position, libellés, nombre de produits |
 | `affectations.csv` | Nœud, produit, position, origine. Affectations directes : un parent n'inclut pas ses enfants |
-| `produits_<type>.jsonl` ou `.csv` | Chaque produit une seule fois, langue de repli appliquée |
+| `produits_<type>.jsonl` ou `.csv` | Chaque produit une seule fois, avec le chemin de son nœud interne (`category`), langue de repli appliquée |
 | `differentiel.csv` | Dès le deuxième export : produits ajoutés, retirés ou modifiés |
 
 Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
@@ -111,7 +137,10 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - L'annuaire lui-même (`db/catalog.sql`) n'est pas versionné : il se met à jour par instructions
   idempotentes, ce qui suffit tant qu'il reste une seule table.
 - Rendre un attribut filtrable ou changer une langue de repli demande une réindexation complète.
-- Seules les classifications de canal existent ; l'arborescence interne du PIM reste à modéliser.
+- Il n'y a pas encore d'utilisateurs : l'appelant choisit le profil d'accès. Aucune interface ne crée
+  ni ne déplace de nœud ; le prototype passe par SQL.
+- Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
+  PIM) attendent la gestion des médias.
 - La recherche plein texte, l'Excel à plat, l'API HTTP et l'interface ne sont pas faits.
 - Les données sont synthétiques : 100 attributs remplis par produit, dont 20 traduits.
 
@@ -140,6 +169,11 @@ avec une base et un index dédiés au client mesuré.
 Le canal exporté compte 1 211 nœuds et 501 354 affectations. Le différentiel détecte bien les
 1 000 produits modifiés entre les deux exports. Les temps sont les mêmes qu'avec l'ancienne base
 commune ; sans `tenant_id`, les tables sont un peu plus petites (`product_values` 15 → 14 Go).
+
+Remesuré après l'ajout de l'arborescence interne (déclencheurs, ancêtres indexés) : temps unitaires
+identiques ou meilleurs (nœud dynamique 1,6 ms, modification 6,1 ms en médiane), indexation 89 s.
+Les exports ont pris 48 s et 26 s au lieu de 70 s et 54 s, sans changement de leur code : écart de
+cache disque probable, à ne pas compter comme un gain.
 
 **À relativiser :** la machine garde en cache disque l'essentiel des 15 Go de valeurs, ce qui
 explique les lectures sous la milliseconde. Une base managée avec moins de RAM que de données

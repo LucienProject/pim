@@ -2,10 +2,10 @@ import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
 import { es } from './es.ts'
 import { encode, fieldKey } from './filter.ts'
-import { loadModel, localized, NO_LOCALE, type Model, type Value } from './model.ts'
+import { ancestors, loadModel, localized, NO_LOCALE, type Model, type Value } from './model.ts'
 
-type Row = { id: number; document_type_id: number; version: number; locale_id: number | null; values: Record<string, Value> | null }
-type Doc = { product_id: number; type_id: number; version: number; f: Record<string, string> }
+type Row = { id: number; document_type_id: number; version: number; category_id: number | null; locale_id: number | null; values: Record<string, Value> | null }
+type Doc = { product_id: number; type_id: number; version: number; category: number[]; f: Record<string, string> }
 
 export function toDocument(model: Model, p: Row, values: Map<number, Record<string, Value>>): Doc {
   const f: Record<string, string> = {}
@@ -25,12 +25,13 @@ export function toDocument(model: Model, p: Row, values: Map<number, Record<stri
       if (v !== undefined) f[fieldKey(id, localeId)] = encode(a, v)
     }
   }
-  return { product_id: p.id, type_id: p.document_type_id, version: p.version, f }
+  const category = p.category_id === null ? [] : ancestors(model, p.category_id)
+  return { product_id: p.id, type_id: p.document_type_id, version: p.version, category, f }
 }
 
 async function documents(c: pg.ClientBase, model: Model, ids: number[]): Promise<Doc[]> {
   const { rows } = await c.query<Row>(
-    `SELECT p.id, p.document_type_id, p.version, v.locale_id, v.values
+    `SELECT p.id, p.document_type_id, p.version, p.category_id, v.locale_id, v.values
      FROM product p LEFT JOIN product_values v ON v.product_id = p.id
      WHERE p.id = ANY($1::bigint[]) ORDER BY p.id`, [ids])
   const docs: Doc[] = []

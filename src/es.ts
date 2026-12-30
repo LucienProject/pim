@@ -12,22 +12,31 @@ export async function es<T = any>(method: string, path: string, body?: object | 
 }
 
 /** Un index par client : ses documents ne côtoient jamais ceux d'un autre. */
+const PROPERTIES = {
+  product_id: { type: 'long' },
+  type_id: { type: 'integer' },
+  version: { type: 'integer' },
+  // Nœud interne du produit et tous ses ancêtres : filtrer sur une branche inclut ses sous-nœuds.
+  category: { type: 'integer' },
+  // Un seul champ pour tous les attributs et toutes les langues : le mapping ne grossit jamais.
+  f: { type: 'flattened' }
+}
+
 export async function createIndex(index: string): Promise<void> {
   await deleteIndex(index)
   await es('PUT', `/${index}`, {
     settings: { number_of_shards: 1, number_of_replicas: 0, refresh_interval: '30s' },
-    mappings: {
-      dynamic: 'strict',
-      _source: { enabled: false },
-      properties: {
-        product_id: { type: 'long' },
-        type_id: { type: 'integer' },
-        version: { type: 'integer' },
-        // Un seul champ pour tous les attributs et toutes les langues : le mapping ne grossit jamais.
-        f: { type: 'flattened' }
-      }
-    }
+    mappings: { dynamic: 'strict', _source: { enabled: false }, properties: PROPERTIES }
   })
+}
+
+/** Ajoute à un index existant les champs apparus depuis sa création. Sans effet si l'index n'existe pas encore. */
+export async function syncMapping(index: string): Promise<void> {
+  try {
+    await es('PUT', `/${index}/_mapping`, { properties: PROPERTIES })
+  } catch (e) {
+    if (!/ 404 /.test((e as Error).message)) throw e
+  }
 }
 
 export async function deleteIndex(index: string): Promise<void> {

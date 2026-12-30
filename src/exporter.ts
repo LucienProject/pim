@@ -9,7 +9,7 @@ import { withTenant, type Tenant } from './db.ts'
 import { es, searchAll } from './es.ts'
 import { compile, type Filter } from './filter.ts'
 import { drainOutbox } from './indexer.ts'
-import { loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
+import { categoryPath, loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
 
 export type ExportOptions = {
   channel: string
@@ -198,8 +198,8 @@ async function freezeProducts(c: pg.ClientBase, t: Tenant, runId: number, nodes:
   if (tooLarge.length) throw new Error(`plus de ${MAX_NODE_PRODUCTS} produits dans une classification\n- ${tooLarge.join('\n- ')}`)
 
   const products = (await c.query(
-    `INSERT INTO export_product (run_id, document_type_id, product_id, code, version)
-     SELECT $1, document_type_id, id, code, version FROM product
+    `INSERT INTO export_product (run_id, document_type_id, product_id, code, version, category_id)
+     SELECT $1, document_type_id, id, code, version, category_id FROM product
      WHERE id IN (SELECT product_id FROM export_membership WHERE run_id = $1)`, [runId])).rowCount!
   return { memberships, products, changedDuringExport: changed.size }
 }
@@ -295,7 +295,7 @@ async function* productFile(
   const needed = [...new Set([NO_LOCALE, ...locales.flatMap((l) => [l.id, l.fallback_id ?? l.id])])]
 
   if (format === 'csv') {
-    yield BOM + csvLine(['code', ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`))])
+    yield BOM + csvLine(['code', 'category', ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`))])
   }
   let pending = readBatch(c, runId, typeId, 0, needed)
   for (;;) {
@@ -309,7 +309,7 @@ async function* productFile(
       const { values } = r
       const own = values.get(NO_LOCALE) ?? {}
       if (format === 'csv') {
-        chunk += csvLine([r.code, ...plain.map((a) => own[a.id]),
+        chunk += csvLine([r.code, categoryPath(model, r.category_id), ...plain.map((a) => own[a.id]),
           ...translated.flatMap((a) => locales.map((l) => localized(model, values, a.id, l.id)))])
       } else {
         const out: Record<string, Value> = {}
@@ -321,7 +321,7 @@ async function* productFile(
           for (const key in merged) { const a = byId.get(key); if (a) t[a.code] = merged[key]! }
           if (Object.keys(t).length) translations[l.code] = t
         }
-        chunk += JSON.stringify({ code: r.code, values: out, translations }) + '\n'
+        chunk += JSON.stringify({ code: r.code, category: categoryPath(model, r.category_id), values: out, translations }) + '\n'
       }
       if (chunk.length > 1 << 20) { yield chunk; chunk = '' }
     }
@@ -329,11 +329,11 @@ async function* productFile(
   }
 }
 
-type ProductRow = { product_id: number; code: string; values: Map<number, Record<string, Value>> }
+type ProductRow = { product_id: number; code: string; category_id: number | null; values: Map<number, Record<string, Value>> }
 
 async function readBatch(c: pg.ClientBase, runId: number, typeId: number, after: number, locales: number[]): Promise<ProductRow[]> {
-  const products = (await c.query<{ product_id: number; code: string }>(
-    `SELECT product_id, code FROM export_product
+  const products = (await c.query<{ product_id: number; code: string; category_id: number | null }>(
+    `SELECT product_id, code, category_id FROM export_product
      WHERE run_id = $1 AND document_type_id = $2 AND product_id > $3 ORDER BY product_id LIMIT ${BATCH}`,
     [runId, typeId, after])).rows.map((r): ProductRow => ({ ...r, values: new Map() }))
   if (!products.length) return products
