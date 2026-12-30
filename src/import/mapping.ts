@@ -1,0 +1,130 @@
+// Correspondance colonnes -> cibles, et lecture d'une cellule selon le type de l'attribut visé.
+import { InvalidError } from '../errors.ts'
+import { assertValue, type Attribute, type Model, type Value } from '../model.ts'
+import type { Cell } from './read.ts'
+
+export type Kind = 'products' | 'categories'
+export type Field = 'code' | 'type' | 'category' | 'parent' | 'position' | 'active' | 'ignore'
+/** Cible d'une colonne : un champ, un libellé traduit (arborescence), ou un attribut (traduit ou non). */
+export type Target = { field: Field } | { field: 'label'; locale: string } | { attribute: string; locale?: string }
+export type Mapping = Record<string, Target>
+
+export type Options = {
+  /** Type des produits créés quand le fichier n'a pas de colonne « type ». */
+  type?: string
+  /** Cellule vide : ne rien changer (défaut) ou effacer la valeur existante. */
+  emptyValues?: 'ignore' | 'erase'
+  decimalSeparator?: '.' | ','
+  dateFormat?: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY'
+  /** CSV : imposent le séparateur ou l'encodage au lieu de ceux détectés. */
+  separator?: string
+  encoding?: 'utf-8' | 'windows-1252'
+}
+
+const FIELDS: Record<Kind, Field[]> = {
+  products: ['code', 'type', 'category', 'ignore'],
+  categories: ['code', 'parent', 'position', 'active', 'type', 'ignore']
+}
+/** « name[fr_FR] » : colonne traduite, comme dans nos exports. */
+const LOCALIZED = /^(.+)\[([^\]]+)\]$/
+
+/** Proposition à partir des noms de colonnes ; ce qui n'est pas reconnu est ignoré, et signalé. */
+export function proposeMapping(model: Model, kind: Kind, header: string[]): { mapping: Mapping; unknown: string[] } {
+  const attributes = new Map([...model.byCode.attributes.values()].map((a) => [a.code.toLowerCase(), a]))
+  const locales = new Map([...model.byCode.locales.values()].map((l) => [l.code.toLowerCase(), l]))
+  const mapping: Mapping = {}
+  const unknown: string[] = []
+  for (const column of header) {
+    if (!column) continue
+    const name = column.toLowerCase()
+    const m = LOCALIZED.exec(name)
+    const field = FIELDS[kind].find((f) => f === name && f !== 'ignore')
+    if (field) mapping[column] = { field }
+    else if (kind === 'categories' && m?.[1] === 'label' && locales.has(m[2]!)) mapping[column] = { field: 'label', locale: locales.get(m[2]!)!.code }
+    else if (m && attributes.get(m[1]!)?.localizable && locales.has(m[2]!)) {
+      mapping[column] = { attribute: attributes.get(m[1]!)!.code, locale: locales.get(m[2]!)!.code }
+    } else if (!m && attributes.has(name) && !attributes.get(name)!.localizable) mapping[column] = { attribute: attributes.get(name)!.code }
+    else {
+      mapping[column] = { field: 'ignore' }
+      unknown.push(column)
+    }
+  }
+  return { mapping, unknown }
+}
+
+/** Vérifie une correspondance saisie : colonnes du fichier, cibles existantes, colonne « code » unique et présente. */
+export function checkMapping(model: Model, kind: Kind, header: string[], mapping: Mapping): void {
+  const errors: string[] = []
+  const used = new Map<string, string>()
+  for (const [column, target] of Object.entries(mapping)) {
+    if (!header.includes(column)) errors.push(`colonne « ${column} » absente du fichier`)
+    let key: string
+    if ('attribute' in target) {
+      const a = model.byCode.attributes.get(target.attribute)
+      if (!a) { errors.push(`${column} : attribut « ${target.attribute} » inconnu`); continue }
+      if (a.localizable !== (target.locale !== undefined)) errors.push(`${column} : « ${a.code} » ${a.localizable ? 'demande une langue' : "n'est pas traduisible"}`)
+      if (target.locale !== undefined && !model.byCode.locales.has(target.locale)) errors.push(`${column} : langue « ${target.locale} » inconnue`)
+      key = `${a.code}|${target.locale ?? ''}`
+    } else if (target.field === 'label') {
+      if (kind !== 'categories') errors.push(`${column} : libellé réservé à l'arborescence`)
+      if (!model.byCode.locales.has(target.locale)) errors.push(`${column} : langue « ${target.locale} » inconnue`)
+      key = `label|${target.locale}`
+    } else {
+      if (!FIELDS[kind].includes(target.field)) errors.push(`${column} : champ « ${target.field} » inconnu pour cet import`)
+      if (target.field === 'ignore') continue
+      key = target.field
+    }
+    if (used.has(key)) errors.push(`${column} et ${used.get(key)} visent la même cible`)
+    used.set(key, column)
+  }
+  if (!used.has('code')) errors.push('aucune colonne ne donne le code')
+  if (errors.length) throw new InvalidError(`correspondance invalide\n- ${errors.join('\n- ')}`)
+}
+
+export function checkOptions(model: Model, o: Options): void {
+  if (o.type !== undefined && model.byCode.types.get(o.type)?.kind !== 'product') throw new InvalidError(`type de produit « ${o.type} » inconnu`)
+}
+
+const TRUE = new Set(['true', '1', 'oui', 'yes', 'vrai', 'x'])
+const FALSE = new Set(['false', '0', 'non', 'no', 'faux'])
+
+export const isEmpty = (c: Cell) => c === null || (typeof c === 'string' && c.trim() === '')
+
+/** Cellule -> valeur de l'attribut, ou erreur lisible. Les espaces en début et fin de texte sont retirés. */
+export function parseCell(a: Attribute, c: Cell, o: Options): Value {
+  let v: Value
+  switch (a.data_type) {
+    case 'number': {
+      if (typeof c === 'number') v = c
+      else {
+        let s = String(c).replace(/[\s\u00a0\u202f]/g, '') // espaces de milliers
+        if (o.decimalSeparator === ',') s = s.replace(/\./g, '').replace(',', '.')
+        v = s === '' ? NaN : Number(s)
+        if (!Number.isFinite(v)) throw new InvalidError(`nombre attendu : « ${c} »`)
+      }
+      break
+    }
+    case 'boolean': {
+      if (typeof c === 'boolean') v = c
+      else {
+        const s = String(c).trim().toLowerCase()
+        if (TRUE.has(s)) v = true
+        else if (FALSE.has(s)) v = false
+        else throw new InvalidError(`oui/non attendu : « ${c} »`)
+      }
+      break
+    }
+    case 'date': v = c instanceof Date ? c.toISOString().slice(0, 10) : toIsoDate(String(c).trim(), o.dateFormat ?? 'YYYY-MM-DD'); break
+    default: v = c instanceof Date ? c.toISOString().slice(0, 10) : String(c).trim()
+  }
+  assertValue(a, v)
+  return v
+}
+
+function toIsoDate(s: string, format: NonNullable<Options['dateFormat']>): string {
+  if (format === 'YYYY-MM-DD') return s
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s)
+  if (!m) throw new InvalidError(`date attendue au format ${format} : « ${s} »`)
+  const [day, month] = format === 'DD/MM/YYYY' ? [m[1]!, m[2]!] : [m[2]!, m[1]!]
+  return `${m[3]}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+}

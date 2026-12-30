@@ -11,7 +11,7 @@ type Tenant = import('../src/db.ts').Tenant
 const { es } = await import('../src/es.ts')
 const { loadAccess } = await import('../src/access.ts')
 const { drainOutbox, reindex } = await import('../src/indexer.ts')
-const { migrateTenant, MIGRATIONS_DIR } = await import('../src/migrations.ts')
+const { loadMigrations, migrateTenant, MIGRATIONS_DIR } = await import('../src/migrations.ts')
 const { loadModel } = await import('../src/model.ts')
 const { classifyProduct, updateProduct } = await import('../src/products.ts')
 const { updateCategory } = await import('../src/categories.ts')
@@ -157,7 +157,9 @@ test("une base existante passe à l'arborescence par migration, index compris", 
     await es('DELETE', `/${old.index}`)
     await es('PUT', `/${old.index}`, { mappings: { dynamic: 'strict', properties: { product_id: { type: 'long' } } } })
 
-    assert.deepEqual((await migrateTenant('ancien')).applied, [2])
+    // De la version 1 à la dernière, quelle qu'elle soit.
+    const latest = (await loadMigrations()).length
+    assert.deepEqual((await migrateTenant('ancien')).applied, Array.from({ length: latest - 1 }, (_, i) => i + 2))
     const mapping = await es('GET', `/${old.index}/_mapping`)
     assert.ok('category' in mapping[old.index].mappings.properties)
     const [p] = (await withAdmin(old.database, (c) => c.query('SELECT category_id, type_kind FROM product'))).rows

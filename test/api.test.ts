@@ -9,6 +9,7 @@ import yauzl from 'yauzl'
 process.env.PIM_PREFIX = 'pimapi'
 const exportsDir = await mkdtemp(join(tmpdir(), 'pim-api-exports-'))
 process.env.PIM_EXPORTS = exportsDir
+process.env.PIM_IMPORTS = join(exportsDir, 'imports')
 // Chemin calculé : dist/ n'a pas de déclarations de types, on reprend celles des sources.
 const dist = (path: string) => import(new URL(`../dist/${path}`, import.meta.url).href)
 const { createApp } = await dist('api/app.js') as typeof import('../src/api/app.ts')
@@ -39,11 +40,11 @@ after(async () => {
   await rm(exportsDir, { recursive: true })
 })
 
-type Call = { method?: string; url: string; body?: unknown; token?: string | null; raw?: string }
-async function call({ method = 'GET', url, body, token = admin, raw }: Call) {
+type Call = { method?: string; url: string; body?: unknown; token?: string | null; raw?: string; type?: string }
+async function call({ method = 'GET', url, body, token = admin, raw, type = 'application/json' }: Call) {
   const r = await app.inject({
     method, url: `/v1${url}`,
-    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined || raw ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined || raw ? { 'content-type': type } : {}) },
     payload: raw ?? (body === undefined ? undefined : JSON.stringify(body))
   })
   return { status: r.statusCode, body: r.body ? (r.headers['content-type']?.includes('json') ? r.json() : r.rawPayload) : null }
@@ -209,4 +210,39 @@ test("export de canal : lancement, suivi puis téléchargement de l'archive", as
   assert.match(report.report.error, /langue « xx_XX »/)
   assert.equal((await call({ url: `/exports/${failing.body.id}/file` })).status, 409)
   assert.equal((await call({ method: 'POST', url: '/channels/inconnu/exports', body: {} })).status, 404)
+})
+
+test('import par l\'API : dépôt du fichier, correspondance, exécution en tâche de fond, rapport', async () => {
+  const shoe = first(isShoe)
+  const file = `code,price,couleur\r\nAPI-NEUF,10,red\r\n${shoe},abc,blue\r\n`
+  const draft = await call({ method: 'POST', url: '/imports?kind=products&name=produits.csv', raw: file, type: 'text/csv' })
+  assert.equal(draft.status, 201, JSON.stringify(draft.body))
+  assert.deepEqual(draft.body.analysis.unknown, ['couleur'])
+  const id = draft.body.id
+
+  const fixed = await call({ method: 'PATCH', url: `/imports/${id}`, body: {
+    options: { type: 'shoes' }, mapping: { code: { field: 'code' }, price: { attribute: 'price' }, couleur: { attribute: 'color' } } } })
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body))
+  assert.equal((await call({ method: 'PATCH', url: `/imports/${id}`, body: { mapping: { price: { attribute: 'price' } } } })).status, 422)
+
+  assert.equal((await call({ method: 'POST', url: `/imports/${id}/run`, body: {} })).status, 202)
+  let status: any
+  for (let i = 0; i < 100; i++) {
+    status = (await call({ url: `/imports/${id}` })).body
+    if (status.status !== 'running') break
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  assert.equal(status.status, 'done', JSON.stringify(status))
+  assert.deepEqual(status.counts, { rows: 2, created: 1, updated: 0, unchanged: 0, failed: 1 })
+  assert.deepEqual(status.errors, [{ line: 3, column: 'price', code: shoe, message: 'nombre attendu : « abc »' }])
+  assert.deepEqual((await call({ url: '/products/API-NEUF' })).body.values, { price: 10, color: 'red' })
+
+  const report = await call({ url: `/imports/${id}/errors` })
+  assert.equal(report.status, 200)
+  assert.equal(String(report.body), `\uFEFFline,column,code,message\r\n3,price,${shoe},nombre attendu : « abc »\r\n`)
+
+  const json = await call({ method: 'POST', url: '/imports?name=x.csv', body: { a: 1 } })
+  assert.equal(json.status, 422)
+  assert.equal((await call({ method: 'POST', url: '/imports?name=x.pdf', raw: 'x', type: 'text/csv' })).status, 422)
+  assert.equal((await call({ method: 'POST', url: '/imports?name=x.csv', raw: file, type: 'text/csv', token: shoesOnly })).status, 403)
 })

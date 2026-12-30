@@ -5,13 +5,15 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { AuthGuard } from './auth.guard.ts'
 import { CategoriesController } from './categories.controller.ts'
 import { ErrorFilter } from './errors.filter.ts'
-import { ExportJobs, ExportsController } from './exports.controller.ts'
+import { ExportsController } from './exports.controller.ts'
+import { ImportsController, UPLOAD_TYPES } from './imports.controller.ts'
+import { Jobs } from './jobs.ts'
 import { ModelController } from './model.controller.ts'
 import { ProductsController } from './products.controller.ts'
 
 @Module({
-  controllers: [ModelController, ProductsController, CategoriesController, ExportsController],
-  providers: [ExportJobs, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
+  controllers: [ModelController, ProductsController, CategoriesController, ExportsController, ImportsController],
+  providers: [Jobs, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
 })
 class AppModule {}
 
@@ -21,6 +23,8 @@ export async function createApp(): Promise<NestFastifyApplication> {
     logger: ['error', 'warn']
   })
   app.setGlobalPrefix('v1')
+  // Fichiers d'import : reçus en flux et écrits sur disque, jamais chargés en mémoire. 2 Go au plus.
+  app.getHttpAdapter().getInstance().addContentTypeParser(UPLOAD_TYPES, { bodyLimit: 2 * 1024 ** 3 }, (_req, payload, done) => done(null, payload))
   await app.init()
   return app
 }

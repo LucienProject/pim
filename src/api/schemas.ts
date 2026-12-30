@@ -54,3 +54,23 @@ export const Page = z.strictObject({
   after: z.string().regex(/^\d+$/).optional(),
   limit: z.coerce.number().int().min(1).max(2000).optional()
 })
+
+export const ImportUpload = z.strictObject({
+  kind: z.enum(['products', 'categories']).default('products'),
+  name: z.string().regex(/\.(csv|txt|xlsx)$/i, 'nom de fichier en .csv ou .xlsx attendu')
+})
+const Target = z.union([
+  z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'ignore']) }),
+  z.strictObject({ field: z.literal('label'), locale: z.string() }),
+  z.strictObject({ attribute: z.string(), locale: z.string().optional() })
+])
+export const ImportPatch = z.strictObject({
+  /** Colonne du fichier -> cible. Remplace toute la correspondance. */
+  mapping: z.record(z.string(), Target).optional(),
+  options: z.strictObject({
+    type: z.string().optional(), emptyValues: z.enum(['ignore', 'erase']).optional(),
+    decimalSeparator: z.enum(['.', ',']).optional(), dateFormat: z.enum(['YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY']).optional(),
+    separator: z.enum([',', ';', '\t', '|']).optional(), encoding: z.enum(['utf-8', 'windows-1252']).optional()
+  }).optional()
+})
+export const ImportRun = z.strictObject({ dryRun: z.boolean().optional() })

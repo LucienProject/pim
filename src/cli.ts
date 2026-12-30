@@ -5,12 +5,17 @@ import { ensureCatalog, migrateAll, migrateTenant, migrationStatus } from './mig
 import { seed } from './seed.ts'
 import { closeTenants, createTenant, dropTenant, openTenant } from './tenants.ts'
 import { createToken, revokeToken } from './tokens.ts'
+import { createImport, runImport, updateImport } from './import/runs.ts'
+import { copyFile, mkdtemp } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const USAGE = `Usage : node src/cli.ts <commande>
   create                                               crée un client vide (base et index)
   drop                                                 supprime un client, sa base et son index
   migrate                                              applique les migrations à tous les clients (ou au seul --tenant)
   status                                               version de chaque client et migrations en attente
+  import  --file f.csv [--kind products|categories] [--type shoes] [--empty erase] [--dry-run]
   token   --name demo [--profile chaussures]           crée un jeton d'API (affiché une seule fois)
   revoke  --name demo                                  révoque les jetons de ce nom
   seed    --products 10000 --locales 2 --extremes 10   recrée le client et le remplit
@@ -26,7 +31,9 @@ const { values: a, positionals: [command] } = parseArgs({
     locales: { type: 'string', default: '2' }, extremes: { type: 'string', default: '10' },
     channel: { type: 'string', default: 'web' }, out: { type: 'string', default: 'exports/web.zip' },
     format: { type: 'string', default: 'jsonl' }, lang: { type: 'string' }, attributes: { type: 'string' },
-    name: { type: 'string', default: 'cli' }, profile: { type: 'string' }
+    name: { type: 'string', default: 'cli' }, profile: { type: 'string' },
+    file: { type: 'string' }, kind: { type: 'string', default: 'products' }, type: { type: 'string' },
+    empty: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }
   }
 })
 
@@ -48,6 +55,20 @@ try {
     }
     case 'create': console.log(`client créé : ${(await createTenant(code)).database}`); break
     case 'drop': await dropTenant(code); console.log(`client « ${code} » supprimé`); break
+    case 'import': {
+      if (!a.file) throw new Error('--file obligatoire')
+      if (a.kind !== 'products' && a.kind !== 'categories') throw new Error('--kind : products ou categories')
+      const t = await tenant()
+      const source = join(await mkdtemp(join(tmpdir(), 'pim-cli-')), 'file') // l'import déplace le fichier reçu : on lui donne une copie
+      await copyFile(a.file, source)
+      const draft = await createImport(t, { source, fileName: basename(a.file), kind: a.kind })
+      if (draft.analysis.unknown.length) console.log(`colonnes ignorées : ${draft.analysis.unknown.join(', ')}`)
+      if (a.type || a.empty) {
+        await updateImport(t, draft.id, { options: { ...(a.type ? { type: a.type } : {}), ...(a.empty === 'erase' ? { emptyValues: 'erase' as const } : {}) } })
+      }
+      console.log(`import ${draft.id}${a['dry-run'] ? ' (vérification seulement)' : ''} :`, await runImport(t, draft.id, a['dry-run']))
+      break
+    }
     case 'token': console.log(await createToken(code, a.name, a.profile ?? null)); break
     case 'revoke': console.log(`${await revokeToken(code, a.name)} jeton(s) révoqué(s)`); break
     case 'migrate': {

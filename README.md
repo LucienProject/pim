@@ -125,6 +125,47 @@ Mesuré sur le client de 500 000 produits × 30 langues, serveur HTTP réel, app
 L'essentiel de ce temps est le rechargement du modèle (10 000 attributs) à chaque requête : le garder
 en mémoire par client, avec invalidation, est la première optimisation à faire.
 
+## Import CSV/Excel
+
+Produits ou arborescence interne, depuis un CSV (séparateur et encodage UTF-8/Windows-1252 détectés)
+ou un XLSX (première feuille), lus en flux ([src/import/](src/import/)). Les colonnes suivent le format de
+nos exports : `code`, `type`, `category` (code ou chemin), `color`, `name[fr_FR]`. Un export se réimporte
+donc tel quel, sans rien changer.
+
+1. **Dépôt** : le fichier est analysé et une correspondance colonne → cible est proposée ; les colonnes
+   non reconnues sont ignorées et listées (`analysis.unknown`). Rien n'est encore écrit.
+2. **Correction** (facultative) : correspondance et options (type par défaut, cellules vides ignorées ou
+   effaçantes, virgule décimale, format de date, séparateur, encodage), vérifiées à l'enregistrement.
+3. **Exécution**, éventuellement en « vérifier seulement » : tout est exécuté, règles de la base comprises,
+   puis annulé.
+4. **Rapport** : créés, modifiés, inchangés, en erreur ; erreurs ligne par ligne (ligne, colonne, code,
+   message), 10 000 gardées au plus, téléchargeables en CSV.
+
+```bash
+node src/cli.ts import --file produits.csv [--type shoes] [--empty erase] [--dry-run]
+node src/cli.ts import --kind categories --file arbre.csv
+curl -X POST -H "Authorization: Bearer pim_…" -H "Content-Type: text/csv" \
+     --data-binary @produits.csv "localhost:3000/v1/imports?kind=products&name=produits.csv"
+```
+
+- **Lignes en erreur** : les bonnes lignes sont importées, les autres rapportées. Toutes les erreurs
+  d'une ligne sont relevées, pas seulement la première.
+- **Produits, par lots de 500** : une transaction et quelques requêtes groupées par lot, quel que soit le
+  nombre de valeurs. Si la base refuse le lot (feuille, plafond), il est rejoué ligne à ligne pour
+  isoler les fautives.
+- **Rien d'inutile** : un produit sans changement garde sa version et n'entre ni dans l'historique ni
+  dans l'index. Une valeur traduite égale à celle de la langue de repli, sans valeur propre, n'est pas
+  enregistrée : la langue continue d'hériter (c'est ce que contient un export).
+- **Type définitif** : un fichier ne peut pas changer le type d'un produit existant.
+- **Arborescence** : fichier lu en entier (50 000 lignes au plus) et trié, parents avant enfants. Les
+  boucles et les parents inconnus sont signalés ; chaque ligne a son point de sauvegarde.
+- **Mesuré** sur le client de 500 000 produits × 30 langues : 200 000 chaussures, 9 attributs dont 3
+  traduits en 2 langues (98 Mo de CSV). Réimport à l'identique (tout inchangé) 12 s, prix modifié sur
+  chaque ligne 23 s, création dans un client vide 17 s, soit 9 000 à 17 000 lignes par seconde. Seules
+  les langues du fichier (et leurs langues de repli) sont relues ; l'indexation suit par l'outbox.
+- **API** : `POST /v1/imports` (corps = le fichier), `PATCH /v1/imports/:id`, `POST /v1/imports/:id/run`
+  (202), `GET /v1/imports/:id`, `GET /v1/imports/:id/errors` (CSV). Réservé à l'accès complet.
+
 ## Démarrer
 
 Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans compilation.
@@ -189,7 +230,9 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Pas de description OpenAPI de l'API : elle sera nécessaire pour générer le client du front.
 - Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
 - Le modèle de données est relu à chaque requête (voir les mesures de l'API).
-- La recherche plein texte, l'Excel à plat, l'import et l'interface ne sont pas faits.
+- L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé aux jetons à
+  accès complet, et tourne lui aussi dans le processus de l'API.
+- La recherche plein texte, l'Excel à plat et l'interface ne sont pas faits.
 - Les données sont synthétiques : 100 attributs remplis par produit, dont 20 traduits.
 
 ## Mesures
