@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS catalog.tenant (
   status       text NOT NULL DEFAULT 'provisioning' CHECK (status IN ('provisioning', 'active')),
   created_at   timestamptz NOT NULL DEFAULT now()
 );
+-- Copie de la dernière migration appliquée dans la base du client, pour suivre tous les clients d'un coup.
+-- La référence reste la table migration.applied de chaque base.
+ALTER TABLE catalog.tenant ADD COLUMN IF NOT EXISTS schema_version int NOT NULL DEFAULT 0;
 
 -- Rôle de l'application, commun à tout le serveur. Il ne possède rien et ne fait que lire l'annuaire.
 DO $$ BEGIN

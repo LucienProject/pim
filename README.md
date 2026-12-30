@@ -16,16 +16,43 @@ dynamiques s'exporte avec toute son arborescence.
 
 | Ressource | Nom | Contenu |
 |---|---|---|
-| Base d'annuaire | `pim` | Table `catalog.tenant` : code du client, base, index, statut |
-| Base du client | `pim_t_<code>` | Tout son catalogue ([db/schema.sql](db/schema.sql)), sans colonne `tenant_id` |
+| Base d'annuaire | `pim` | Table `catalog.tenant` : code du client, base, index, statut, version du schéma |
+| Base du client | `pim_t_<code>` | Tout son catalogue ([db/migrations/](db/migrations/)), sans colonne `tenant_id` |
 | Index du client | `pim_<code>_products` | Ses produits filtrables |
 
-- **Création** ([src/tenants.ts](src/tenants.ts)) : ligne d'annuaire, base, schéma, index, puis statut
+- **Création** ([src/tenants.ts](src/tenants.ts)) : ligne d'annuaire, base, migrations, index, puis statut
   `active`. Un client inachevé n'est jamais servi, et `drop` sait le nettoyer.
 - **Connexion** : seul `pim_app` peut se connecter à une base client (`CONNECT` retiré à `PUBLIC`). Il
   ne possède aucune table et ne peut que lire l'annuaire.
 - **Pools** : un pool de 6 connexions par client ouvert et par processus. Au-delà de quelques dizaines
   de clients actifs, il faudra PgBouncer devant PostgreSQL.
+
+## Migrations
+
+Le schéma d'une base client évolue par fichiers numérotés dans [db/migrations/](db/migrations/)
+(`0001_initial.sql`, `0002_…`), appliqués dans l'ordre par [src/migrations.ts](src/migrations.ts).
+
+```bash
+node src/cli.ts status                   # version de chaque client et migrations en attente
+node src/cli.ts migrate                  # tous les clients actifs, 4 à la fois
+node src/cli.ts migrate --tenant acme    # un seul client
+```
+
+- **Une migration est appliquée en entier ou pas du tout** : elle est enregistrée dans
+  `migration.applied`, dans la base du client, au sein de la même transaction.
+- **Un client en échec n'arrête pas les autres.** `migrate` les liste et sort en erreur ; il suffit de
+  corriger puis de relancer. L'annuaire (`schema_version`) reflète la version réellement atteinte.
+- **Une migration appliquée ne se modifie plus** : son empreinte SHA-256 est vérifiée à chaque passage.
+  Une base plus récente que le code est aussi refusée.
+- **Deux `migrate` simultanés** (deux déploiements) appliquent chaque migration une seule fois.
+- **Hors transaction** : une migration qui commence par `-- pim:no-transaction` s'exécute sans
+  transaction, pour `CREATE INDEX CONCURRENTLY` sur les grosses tables. Elle doit être rejouable
+  (`IF NOT EXISTS`), car un échec peut la laisser à moitié appliquée.
+- **Droits** : les nouvelles tables sont ouvertes d'office à `pim_app`. Une table à protéger doit
+  retirer ses droits dans sa migration, comme `product_count`.
+- **Règles d'écriture** : numéros continus, jamais de modification d'une migration publiée, et des
+  changements compatibles avec le code déjà déployé (ajouter une colonne, puis l'utiliser ; ne la
+  supprimer qu'une version plus tard), car les clients sont migrés l'un après l'autre.
 
 ## Démarrer
 
@@ -81,8 +108,8 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Un produit modifié pendant la photo peut être mal affecté. Le rapport compte ceux qui ont été
   trouvés par un filtre (`changedDuringExport`), pas ceux qui viennent d'en sortir.
 - Un export interrompu repart de zéro.
-- Le schéma n'est appliqué qu'à la création d'un client : il manque un outil de migration qui fasse
-  évoluer toutes les bases clients et note la version de chacune dans l'annuaire.
+- L'annuaire lui-même (`db/catalog.sql`) n'est pas versionné : il se met à jour par instructions
+  idempotentes, ce qui suffit tant qu'il reste une seule table.
 - Rendre un attribut filtrable ou changer une langue de repli demande une réindexation complète.
 - Seules les classifications de canal existent ; l'arborescence interne du PIM reste à modéliser.
 - La recherche plein texte, l'Excel à plat, l'API HTTP et l'interface ne sont pas faits.

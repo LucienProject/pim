@@ -6,6 +6,9 @@ export const admin = { user: 'pim_admin', password: 'pim_admin' }
 /** Compte de l'application : ne possède rien, lit l'annuaire et travaille dans les bases clients. */
 export const app = { user: 'pim_app', password: 'pim_app' }
 export const SEARCH_PATH = '-c search_path=pim'
+/** Préfixe de toutes les ressources : la base d'annuaire s'appelle ainsi. Les tests en utilisent un autre. */
+export const PREFIX = process.env.PIM_PREFIX ?? 'pim'
+if (!/^[a-z][a-z0-9_]{0,15}$/.test(PREFIX)) throw new Error(`PIM_PREFIX invalide : ${PREFIX}`)
 
 // Les bigint restent sous 2^53 ici : on les lit comme des nombres.
 pg.types.setTypeParser(pg.types.builtins.INT8, Number)

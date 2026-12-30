@@ -1,22 +1,25 @@
 import { parseArgs } from 'node:util'
 import { exportChannel } from './exporter.ts'
 import { drainOutbox, reindex } from './indexer.ts'
+import { ensureCatalog, migrateAll, migrateTenant, migrationStatus } from './migrations.ts'
 import { seed } from './seed.ts'
 import { closeTenants, createTenant, dropTenant, openTenant } from './tenants.ts'
 
 const USAGE = `Usage : node src/cli.ts <commande>
   create                                               crée un client vide (base et index)
   drop                                                 supprime un client, sa base et son index
+  migrate                                              applique les migrations à tous les clients (ou au seul --tenant)
+  status                                               version de chaque client et migrations en attente
   seed    --products 10000 --locales 2 --extremes 10   recrée le client et le remplit
   index                                                reconstruit l'index Elasticsearch
   drain                                                indexe les modifications en attente
   export  --channel web --out exports/web.zip [--format jsonl|csv] [--lang fr_FR,en_US] [--attributes name,color]
-  Option commune : --tenant demo`
+  Option commune : --tenant <code>, « demo » par défaut`
 
 const { values: a, positionals: [command] } = parseArgs({
   allowPositionals: true,
   options: {
-    tenant: { type: 'string', default: 'demo' }, products: { type: 'string', default: '10000' },
+    tenant: { type: 'string' }, products: { type: 'string', default: '10000' },
     locales: { type: 'string', default: '2' }, extremes: { type: 'string', default: '10' },
     channel: { type: 'string', default: 'web' }, out: { type: 'string', default: 'exports/web.zip' },
     format: { type: 'string', default: 'jsonl' }, lang: { type: 'string' }, attributes: { type: 'string' }
@@ -28,18 +31,40 @@ const int = (name: string, s: string, max: number) => {
   if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`--${name} : entier entre 0 et ${max} attendu`)
   return n
 }
-const tenant = () => openTenant(a.tenant!)
+const code = a.tenant ?? 'demo'
+const tenant = () => openTenant(code)
 
 const start = performance.now()
 try {
   switch (command) {
     case 'seed': {
-      const o = { tenant: a.tenant, products: int('products', a.products, 500_000), locales: int('locales', a.locales, 30), extremes: int('extremes', a.extremes, 1000) }
+      const o = { tenant: code, products: int('products', a.products, 500_000), locales: int('locales', a.locales, 30), extremes: int('extremes', a.extremes, 1000) }
       await seed(o, console.log)
       break
     }
-    case 'create': console.log(`client créé : ${(await createTenant(a.tenant!)).database}`); break
-    case 'drop': await dropTenant(a.tenant!); console.log(`client « ${a.tenant} » supprimé`); break
+    case 'create': console.log(`client créé : ${(await createTenant(code)).database}`); break
+    case 'drop': await dropTenant(code); console.log(`client « ${code} » supprimé`); break
+    case 'migrate': {
+      if (a.tenant) {
+        await ensureCatalog()
+        const r = await migrateTenant(a.tenant)
+        console.log(`${r.code} : ${r.applied.length ? `${r.from} → ${r.to}` : `à jour (${r.to})`}`)
+        break
+      }
+      const outcomes = await migrateAll({ log: console.log })
+      const failed = outcomes.filter((r) => r.error)
+      console.log(`${outcomes.length} clients, ${failed.length} en échec`)
+      if (failed.length) process.exitCode = 1
+      break
+    }
+    case 'status': {
+      const s = await migrationStatus()
+      console.log(`dernière migration : ${s.latest}`)
+      for (const t of s.tenants) {
+        console.log(`${t.code.padEnd(20)} version ${t.schema_version}${t.pending ? `, ${t.pending} en attente` : ''}${t.status === 'active' ? '' : ` (${t.status})`}`)
+      }
+      break
+    }
     case 'index': console.log(`${await reindex(await tenant())} produits indexés`); break
     case 'drain': console.log(`${await drainOutbox(await tenant())} modifications traitées`); break
     case 'export': {

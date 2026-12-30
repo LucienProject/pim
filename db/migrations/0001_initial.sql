@@ -1,7 +1,12 @@
--- Schéma d'une base client. Appliqué une fois, à la création du client (src/tenants.ts).
+-- Schéma initial d'une base client. Appliqué par src/migrations.ts, comme toutes les migrations.
 -- Une base ne contient qu'un client : aucune colonne tenant_id, l'isolation vient de la base elle-même.
 CREATE SCHEMA pim;
 SET search_path = pim;
+
+-- Les tables et séquences créées ensuite par les migrations (propriétaire pim_admin) sont ouvertes à
+-- pim_app d'office. Une table à protéger doit retirer ses droits explicitement, comme product_count.
+ALTER DEFAULT PRIVILEGES FOR ROLE pim_admin IN SCHEMA pim GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO pim_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE pim_admin IN SCHEMA pim GRANT USAGE ON SEQUENCES TO pim_app;
 
 -- locale.id = 0 est réservé, dans product_values, aux valeurs non traduites.
 CREATE TABLE locale (

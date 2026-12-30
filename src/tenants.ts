@@ -1,37 +1,23 @@
 // Annuaire des clients : création, ouverture et suppression d'un client (base PostgreSQL + index Elasticsearch).
-import { readFile } from 'node:fs/promises'
 import pg from 'pg'
-import { app, SEARCH_PATH, server, withAdmin, type Tenant } from './db.ts'
+import { app, PREFIX, SEARCH_PATH, server, withAdmin, type Tenant } from './db.ts'
 import { createIndex, deleteIndex } from './es.ts'
+import { ensureCatalog, loadMigrations, migrateTenant } from './migrations.ts'
 
-/** Préfixe de toutes les ressources : la base d'annuaire s'appelle ainsi. Les tests en utilisent un autre. */
-export const PREFIX = process.env.PIM_PREFIX ?? 'pim'
-if (!/^[a-z][a-z0-9_]{0,15}$/.test(PREFIX)) throw new Error(`PIM_PREFIX invalide : ${PREFIX}`)
 const CODE = /^[a-z][a-z0-9_]{0,30}$/
 /** Connexions par client et par processus. Au-delà de quelques dizaines de clients actifs, passer par PgBouncer. */
 const POOL_SIZE = 6
 
 const names = (code: string) => ({ database: `${PREFIX}_t_${code}`, index: `${PREFIX}_${code}_products` })
-const sql = (file: string) => readFile(new URL(`../db/${file}`, import.meta.url), 'utf8')
 const ident = (name: string) => pg.escapeIdentifier(name)
 
 let directory: pg.Pool | undefined
 const open = new Map<string, Promise<Tenant>>()
 
-/** Crée la base d'annuaire et ses tables si besoin. Idempotent. */
-export async function ensureCatalog(): Promise<void> {
-  await withAdmin('postgres', async (c) => {
-    if (!(await c.query('SELECT 1 FROM pg_database WHERE datname = $1', [PREFIX])).rowCount) {
-      await c.query(`CREATE DATABASE ${ident(PREFIX)}`)
-    }
-  })
-  const catalog = await sql('catalog.sql')
-  await withAdmin(PREFIX, (c) => c.query(catalog))
-}
-
-/** Crée un client : ligne d'annuaire, base, schéma et index. Le client n'est servi qu'une fois tout créé. */
-export async function createTenant(code: string): Promise<Tenant> {
+/** Crée un client : ligne d'annuaire, base, migrations et index. Le client n'est servi qu'une fois tout créé. */
+export async function createTenant(code: string, migrationsDir?: string): Promise<Tenant> {
   if (!CODE.test(code)) throw new Error(`code client invalide : « ${code} » (minuscules, chiffres et _)`)
+  const migrations = await loadMigrations(migrationsDir) // un fichier invalide arrête tout avant de créer quoi que ce soit
   await ensureCatalog()
   const { database, index } = names(code)
   await withAdmin(PREFIX, (c) => c.query(
@@ -42,8 +28,7 @@ export async function createTenant(code: string): Promise<Tenant> {
     await c.query(`REVOKE ALL ON DATABASE ${ident(database)} FROM PUBLIC`)
     await c.query(`GRANT CONNECT ON DATABASE ${ident(database)} TO pim_app`)
   })
-  const schema = await sql('schema.sql')
-  await withAdmin(database, (c) => c.query(schema))
+  await migrateTenant(code, migrations)
   await createIndex(index)
   await withAdmin(PREFIX, (c) => c.query(`UPDATE catalog.tenant SET status = 'active' WHERE code = $1`, [code]))
   return openTenant(code)
