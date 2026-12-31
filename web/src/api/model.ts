@@ -1,0 +1,39 @@
+// Données de référence du client (langues, types, attributs, arborescence, canaux), mises en cache par TanStack Query.
+import { useQuery } from '@tanstack/react-query'
+import { api, unwrap, type Attribute, type Category } from './client'
+
+const forever = { staleTime: 5 * 60_000 }
+
+export const useLocales = () => useQuery({ queryKey: ['locales'], queryFn: () => unwrap(api.GET('/locales')), ...forever })
+export const useDocumentTypes = () => useQuery({ queryKey: ['document-types'], queryFn: () => unwrap(api.GET('/document-types')), ...forever })
+export const useChannels = () => useQuery({ queryKey: ['channels'], queryFn: () => unwrap(api.GET('/channels')), ...forever })
+
+export const useDocumentType = (code: string | null | undefined) => useQuery({
+  queryKey: ['document-type', code], enabled: !!code, ...forever,
+  queryFn: () => unwrap(api.GET('/document-types/{code}', { params: { path: { code: code! } } }))
+})
+
+/** Tous les attributs du client (10 000 au plus), lus par pages de 2 000. */
+export const useAttributes = () => useQuery({
+  queryKey: ['attributes'], ...forever,
+  queryFn: async () => {
+    const all: Attribute[] = []
+    for (let after: string | undefined; ;) {
+      const page = await unwrap(api.GET('/attributes', { params: { query: { limit: 2000, ...(after ? { after } : {}) } } }))
+      all.push(...page.items)
+      if (!page.next) return all
+      after = page.next
+    }
+  }
+})
+
+export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: () => unwrap(api.GET('/categories')) })
+
+/** Libellé d'un nœud dans la langue de l'interface, à défaut son code. */
+export const categoryLabel = (c: Category, locale = 'fr_FR') => c.labels[locale] ?? c.code
+
+/** Les nœuds sans enfant : seuls ceux-là reçoivent des produits. */
+export function leaves(categories: Category[]): Set<string> {
+  const parents = new Set(categories.map((c) => c.parent).filter(Boolean))
+  return new Set(categories.filter((c) => !parents.has(c.code)).map((c) => c.code))
+}

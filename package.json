@@ -15,7 +15,9 @@
     "index": "node src/cli.ts index",
     "export": "node src/cli.ts export",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.ts"
+    "test": "npm run build && node --test test/*.test.ts",
+    "openapi": "npm run build && node dist/api/write-openapi.js > web/openapi.json && npm --prefix web run types",
+    "web": "npm --prefix web run dev"
   },
   "dependencies": {
     "@nestjs/common": "^12.8.0",

@@ -1,0 +1,117 @@
+import { expect, test, type Page } from '@playwright/test'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const state = fileURLToPath(new URL('./.state', import.meta.url))
+const token = () => readFileSync(`${state}/token`, 'utf8')
+const shot = (page: Page, name: string) => { mkdirSync(`${state}/shots`, { recursive: true }); return page.screenshot({ path: `${state}/shots/${name}.png`, fullPage: true }) }
+const api = async (page: Page, method: string, path: string, body?: unknown) =>
+  page.request.fetch(`/v1${path}`, { method, headers: { Authorization: `Bearer ${token()}` }, data: body })
+
+async function login(page: Page) {
+  await page.goto('/')
+  await page.getByLabel('Jeton').fill(token())
+  await page.getByRole('button', { name: 'Se connecter' }).click()
+  await expect(page.getByRole('heading', { name: 'Produits' })).toBeVisible()
+}
+
+/** Choix dans un Select Mantine : on tape pour filtrer, puis on clique l'option. */
+async function choose(page: Page, label: string | RegExp, search: string, option: string | RegExp) {
+  const box = page.getByRole('combobox', { name: label })
+  await box.click()
+  if (await box.isEditable()) await box.fill(search) // sélecteur avec recherche
+  await page.getByRole('option', { name: option }).first().click()
+}
+
+test('connexion : jeton refusé, puis accepté', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Jeton').fill('pim_faux')
+  await page.getByRole('button', { name: 'Se connecter' }).click()
+  await expect(page.getByText('Jeton invalide ou révoqué.')).toBeVisible()
+  await shot(page, '01-connexion')
+  await login(page)
+})
+
+test('recherche par branche, fiche produit, modification enregistrée', async ({ page }) => {
+  await login(page)
+  await expect(page.getByText('3 000 produits')).toBeVisible()
+  await choose(page, 'Branche', 'pim/textile', /^pim\/textile — /)
+  await expect(page.getByText(/^[0-9 ]+ produits$/)).not.toHaveText('3 000 produits')
+  await shot(page, '02-recherche')
+  await page.getByRole('link', { name: /^SKU-/ }).first().click()
+  await expect(page.getByRole('heading', { name: /^SKU-/ })).toBeVisible()
+  await shot(page, '03-fiche')
+  const price = page.getByRole('textbox', { name: 'price' })
+  await price.fill('123,45')
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Enregistré (version 2)')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'price' })).toHaveValue('123,45')
+})
+
+test("conflit : la fiche a changé entre la lecture et l'enregistrement", async ({ page }) => {
+  await login(page)
+  await page.goto('/products/SKU-00000010')
+  await page.getByRole('textbox', { name: 'color' }).fill('violet')
+  // Quelqu'un d'autre enregistre entre-temps.
+  expect((await api(page, 'PATCH', '/products/SKU-00000010', { values: { color: 'orange' } })).ok()).toBe(true)
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText(/modifié entre-temps/)).toBeVisible()
+})
+
+test('arborescence : créer, renommer puis supprimer un nœud', async ({ page }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Arborescence' }).click()
+  await page.getByText('Rayon textile', { exact: true }).click()
+  await page.getByRole('button', { name: 'Nouveau nœud' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Nouveau nœud' })
+  await dialog.getByLabel('Code').fill('promo_e2e')
+  await dialog.getByLabel('Libellé (fr_FR)').fill('Promo')
+  await dialog.getByRole('button', { name: 'Créer' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'promo_e2e' })).toBeVisible()
+  await expect(page.getByText('pim/textile/promo_e2e', { exact: true })).toBeVisible()
+  await page.getByLabel('Libellé (fr_FR)').fill('Promotions')
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Nœud enregistré')).toBeVisible()
+  await shot(page, '04-arborescence')
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Supprimer' }).click()
+  await expect(page.getByText('Nœud « promo_e2e » supprimé')).toBeVisible()
+  await expect(page.getByText('Promotions')).toHaveCount(0)
+})
+
+test('import : dépôt, correction de la correspondance, vérification, import et rapport', async ({ page }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Imports' }).click()
+  const file = `${state}/import-e2e.csv`
+  writeFileSync(file, 'code,price,couleur\r\nE2E-1,10,red\r\nSKU-00000020,abc,blue\r\n')
+  await page.locator('input[type=file]').setInputFiles(file)
+  await expect(page.getByRole('heading', { name: 'import-e2e.csv' })).toBeVisible()
+  await expect(page.getByText('Colonnes non reconnues')).toContainText('couleur')
+  await choose(page, 'Cible de couleur', 'color', 'color')
+  await choose(page, 'Type des produits créés', 'shoes', 'shoes')
+  await shot(page, '05-correspondance')
+  await page.getByRole('button', { name: 'Vérifier' }).click()
+  await expect(page.getByText("Vérification seulement : rien n'a été enregistré.")).toBeVisible()
+  await page.getByRole('button', { name: 'Importer', exact: true }).click()
+  await expect(page.getByText('nombre attendu : « abc »')).toBeVisible()
+  await expect(page.getByText("Vérification seulement")).toHaveCount(0)
+  await shot(page, '06-rapport')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Télécharger le rapport complet' }).click()
+  expect((await download).suggestedFilename()).toMatch(/erreurs\.csv$/)
+  expect((await api(page, 'GET', '/products/E2E-1')).ok()).toBe(true)
+})
+
+test('export : lancement, suivi puis téléchargement', async ({ page }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Exports' }).click()
+  await page.getByRole('button', { name: "Lancer l'export" }).click()
+  const button = page.getByRole('button', { name: 'Télécharger' }).first()
+  await expect(button).toBeVisible({ timeout: 30_000 })
+  await shot(page, '07-exports')
+  const download = page.waitForEvent('download')
+  await button.click()
+  expect((await download).suggestedFilename()).toMatch(/^export-web-\d+\.zip$/)
+})

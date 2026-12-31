@@ -174,6 +174,31 @@ curl -X POST -H "Authorization: Bearer pim_…" -H "Content-Type: text/csv" \
 - **API** : `POST /v1/imports` (corps = le fichier), `PATCH /v1/imports/:id`, `POST /v1/imports/:id/run`
   (202), `GET /v1/imports` (récents), `GET /v1/imports/:id`, `GET /v1/imports/:id/errors` (CSV). Réservé à l'accès complet.
 
+## Interface
+
+Application React ([web/](web/)) : Vite, TypeScript, Mantine, TanStack Query. Elle n'utilise que l'API
+publique, par un client typé généré depuis la description OpenAPI.
+
+```bash
+npm run api          # API sur le port 3000
+npm run web          # interface sur http://localhost:5173 (relaie /v1 vers l'API)
+npm run openapi      # après un changement de l'API : régénère web/openapi.json et web/src/api/schema.d.ts
+npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et client « web » dédiés)
+```
+
+| Écran | Contenu |
+|---|---|
+| Connexion | Jeton d'API, vérifié puis gardé dans le navigateur |
+| Produits | Recherche par branche, type et conditions sur des attributs filtrables ; pages de 100 ; ouverture par code |
+| Fiche produit | Valeurs dans une langue à la fois ; attributs renseignés d'abord, les 2 000 par recherche ou par pages ; nœud interne ; enregistrement avec contrôle de version |
+| Arborescence | Arbre, fiche du nœud (libellé, parent, position, type, actif, attributs), création, suppression, lien vers ses produits |
+| Imports | Dépôt CSV/XLSX, correspondance colonne par colonne avec exemples, options, vérification puis import, compteurs et erreurs, rapport complet |
+| Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
+
+Six parcours Playwright couvrent ces écrans (connexion, recherche et modification d'une fiche, conflit
+de version, arborescence, import complet, export). Un test vérifie aussi que `web/openapi.json` correspond
+à l'API : modifier l'API sans régénérer les types du front fait échouer `npm test`.
+
 ## Démarrer
 
 Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans compilation.
@@ -238,7 +263,10 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé aux jetons à
   accès complet, et tourne lui aussi dans le processus de l'API.
-- La recherche plein texte, l'Excel à plat et l'interface ne sont pas faits.
+- Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
+  libellé), le jeton est gardé dans le stockage local du navigateur, et l'application n'est pas encore
+  servie par l'API en production (seulement en développement, par le relais de Vite).
+- La recherche plein texte et l'Excel à plat ne sont pas faits.
 - Les données sont synthétiques : 100 attributs remplis par produit, dont 20 traduits.
 
 ## Mesures

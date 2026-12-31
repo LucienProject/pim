@@ -82,6 +82,12 @@ test('la description OpenAPI couvre exactement les routes du serveur', async () 
   assert.deepEqual(refs.filter((r) => !(r in doc.components.schemas)), [])
 })
 
+test("les types du front sont générés depuis la description actuelle (sinon : npm run openapi)", async () => {
+  const { readFile } = await import('node:fs/promises')
+  const committed = JSON.parse(await readFile(new URL('../web/openapi.json', import.meta.url), 'utf8'))
+  assert.deepEqual(committed, JSON.parse(JSON.stringify(openApiDocument())))
+})
+
 test('jeton obligatoire, sauf pour la santé du service', async () => {
   assert.deepEqual(await call({ url: '/health', token: null }), { status: 200, body: { status: 'ok' } })
   assert.equal((await call({ url: '/locales', token: null })).status, 401)
