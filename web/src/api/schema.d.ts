@@ -1334,6 +1334,10 @@ export interface components {
                     [key: string]: components["schemas"]["Value"];
                 };
             };
+            /** @description codes liés, par type de lien */
+            links?: {
+                [key: string]: string[];
+            };
         };
         CategoryCreate: {
             code: string;
@@ -1360,6 +1364,10 @@ export interface components {
                 [key: string]: {
                     [key: string]: components["schemas"]["Value"] | null;
                 };
+            };
+            /** @description par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type */
+            links?: {
+                [key: string]: string[];
             };
         };
         Channel: {
@@ -1488,6 +1496,8 @@ export interface components {
         } | {
             attribute: string;
             locale?: string;
+        } | {
+            link: string;
         };
         ApiError: {
             error: {

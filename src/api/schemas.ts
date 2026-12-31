@@ -51,7 +51,7 @@ const category = {
   labels: z.record(z.string(), z.string()).optional(), type: z.string().nullable().optional()
 }
 export const CategoryCreate = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{1,150}$/), ...category })
-export const CategoryPatch = z.strictObject({ ...category, ...values })
+export const CategoryPatch = z.strictObject({ ...category, ...values, links: links.optional() })
 
 export const ExportStart = z.strictObject({
   format: z.enum(['jsonl', 'csv']).optional(), locales: z.array(z.string()).min(1).optional(), attributes: z.array(z.string()).min(1).optional()
@@ -148,7 +148,8 @@ export const ImportUpload = z.strictObject({
 export const Target = z.union([
   z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'ignore']) }),
   z.strictObject({ field: z.literal('label'), locale: z.string() }),
-  z.strictObject({ attribute: z.string(), locale: z.string().optional() })
+  z.strictObject({ attribute: z.string(), locale: z.string().optional() }),
+  z.strictObject({ link: z.string() }).describe('type de lien : codes liés séparés par « | »')
 ])
 export const ImportPatch = z.strictObject({
   /** Colonne du fichier -> cible. Remplace toute la correspondance. */
@@ -202,7 +203,8 @@ export const Purge = z.object({
 export const AttributePage = z.object({ items: z.array(Attribute), next: z.string().nullable() })
 export const Category = z.object({
   code: z.string(), parent: z.string().nullable(), path: z.string(), position: z.number().int(), active: z.boolean(),
-  labels: z.record(z.string(), z.string()), type: z.string().nullable(), values: storedValues.optional(), translations: storedTranslations.optional()
+  labels: z.record(z.string(), z.string()), type: z.string().nullable(), values: storedValues.optional(), translations: storedTranslations.optional(),
+  links: z.record(z.string(), z.array(z.string())).optional().describe('codes liés, par type de lien')
 })
 export const Channel = z.object({ code: z.string() })
 export const Job = z.object({ id: z.number().int(), status: z.literal('queued').describe('confié au worker'), href: z.string() })

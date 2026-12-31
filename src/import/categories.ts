@@ -4,7 +4,8 @@ import type pg from 'pg'
 import { InvalidError } from '../errors.ts'
 import { NO_LOCALE, type Attribute, type Model } from '../model.ts'
 import { VALUES, writeValues, type Change } from '../products.ts'
-import { isEmpty, loadOptionLabels, parseCell, type Mapping, type OptionLabels, type Options } from './mapping.ts'
+import { isEmpty, loadOptionLabels, parseCell, parseLinks, type Mapping, type OptionLabels, type Options } from './mapping.ts'
+import { LINKS, writeLinks, type LinksInput } from '../links.ts'
 import type { Outcome, RowError } from './products.ts'
 import type { Row } from './read.ts'
 
@@ -17,6 +18,8 @@ type Node = {
   /** undefined = colonne absente ou vide ignorée ; null = racine. */
   parent?: string | null; position?: number; active?: boolean; type?: string | null
   labels: Record<string, string | null>; changes: Change[]
+  /** Liens par type de lien ; une liste vide (cellule vide, option « effacer ») retire les liens du type. */
+  links: LinksInput
 }
 type Existing = { id: number; code: string; parent_id: number | null; position: number; active: boolean; labels: Record<string, string>; document_type_id: number | null }
 
@@ -57,15 +60,18 @@ export async function importCategories(
 type Columns = {
   code: Column; parent?: Column; position?: Column; active?: Column; type?: Column
   labels: (Column & { locale: string })[]; values: (Column & { attribute: Attribute; localeId: number })[]
+  /** Colonnes de liens : « link[visuels] ». */
+  links: (Column & { link: string })[]
   /** Libellés des valeurs de liste, pour lire « Rouge » comme red. */
   optionLabels?: OptionLabels
 }
 
 function compile(model: Model, header: string[], mapping: Mapping): Columns {
-  const cols: Columns = { code: undefined!, labels: [], values: [] }
+  const cols: Columns = { code: undefined!, labels: [], values: [], links: [] }
   for (const [name, target] of Object.entries(mapping)) {
     const index = header.indexOf(name)
-    if ('attribute' in target) {
+    if ('link' in target) cols.links.push({ index, name, link: target.link })
+    else if ('attribute' in target) {
       cols.values.push({ index, name, attribute: model.byCode.attributes.get(target.attribute)!, localeId: target.locale ? model.byCode.locales.get(target.locale)!.id : NO_LOCALE })
     } else if (target.field === 'label') cols.labels.push({ index, name, locale: target.locale })
     else if (target.field === 'code' || target.field === 'parent' || target.field === 'position' || target.field === 'active' || target.field === 'type') {
@@ -85,7 +91,7 @@ function parse(cols: Columns, o: Options, row: Row): { node: Node } | { errors: 
   const code = text(cols.code)
   const fail = (column: string | undefined, message: string) => errors.push({ line: row.line, column, code: code || undefined, message })
   if (!CODE.test(code)) fail(cols.code.name, code ? `code « ${code} » invalide (lettres, chiffres, _ et -)` : 'code manquant')
-  const node: Node = { line: row.line, code, labels: {}, changes: [] }
+  const node: Node = { line: row.line, code, labels: {}, changes: [], links: {} }
 
   // Colonne « parent » vide = racine : c'est la seule façon d'en désigner une.
   if (cols.parent) node.parent = empty(cols.parent) ? null : text(cols.parent)
@@ -118,6 +124,11 @@ function parse(cols: Columns, o: Options, row: Row): { node: Node } | { errors: 
     } catch (e) {
       fail(v.name, (e as Error).message)
     }
+  }
+  for (const l of cols.links) {
+    const cell = row.cells[l.index] ?? null
+    if (isEmpty(cell)) { if (erase) node.links[l.link] = []; continue }
+    try { node.links[l.link] = parseLinks(cell) } catch (e) { fail(l.name, (e as Error).message) }
   }
   return errors.length ? { errors } : { node }
 }
@@ -200,6 +211,14 @@ async function save(c: pg.ClientBase, model: Model, n: Node, ex: Existing | unde
     if (typeId === null) throw new InvalidError('nœud sans type : ses attributs ne peuvent pas être importés')
     const history = await writeValues(c, model, VALUES.category, id, typeId, n.changes) as { before: unknown; after: unknown }[]
     if (outcome === 'unchanged' && history.some((h) => h.before !== h.after)) outcome = 'updated'
+  }
+  if (ex && ex.document_type_id !== typeId) {
+    await c.query('DELETE FROM category_link l USING link_type t WHERE l.link_type_id = t.id AND l.category_id = $1 AND t.document_type_id IS DISTINCT FROM $2', [id, typeId])
+  }
+  if (Object.keys(n.links).length) {
+    if (typeId === null) throw new InvalidError('nœud sans type : ses liens ne peuvent pas être importés')
+    const history = await writeLinks(c, model, LINKS.category, { id, typeId }, n.links)
+    if (outcome === 'unchanged' && history.length) outcome = 'updated'
   }
   return outcome
 }

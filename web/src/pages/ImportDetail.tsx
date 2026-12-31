@@ -1,6 +1,6 @@
 import { Alert, Anchor, Button, Card, Code, Grid, Group, Loader, Select, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, download, unwrap, type Import, type ImportTarget } from '../api/client'
@@ -14,7 +14,7 @@ const FIELDS: Record<Import['kind'], [string, string][]> = {
 }
 
 /** Cible d'une colonne, décomposée pour l'écran : quoi (champ ou attribut) et, si besoin, la langue. */
-const what = (t: ImportTarget) => ('attribute' in t ? `attr:${t.attribute}` : t.field)
+const what = (t: ImportTarget) => ('link' in t ? `link:${t.link}` : 'attribute' in t ? `attr:${t.attribute}` : t.field)
 const localeOf = (t: ImportTarget) => ('locale' in t ? t.locale ?? null : null)
 
 export function ImportDetail() {
@@ -33,10 +33,18 @@ export function ImportDetail() {
   useEffect(() => { if (run.data && run.data.status !== 'running' && run.data.status !== 'queued') { setMapping(run.data.mapping); setOptions(run.data.options) } }, [run.data?.status, run.data?.id])
 
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
+  // Types de lien des types de produit (ou de nœud, selon l'import) : cibles possibles d'une colonne link[…].
+  const kindTypes = types.filter((x) => x.kind === (run.data?.kind === 'categories' ? 'category' : 'product'))
+  const details = useQueries({ queries: kindTypes.map((x) => ({
+    queryKey: ['document-type', x.code], staleTime: 5 * 60_000,
+    queryFn: () => unwrap(api.GET('/document-types/{code}', { params: { path: { code: x.code } } }))
+  })) })
+  const linkCodes = [...new Set(details.flatMap((d) => d.data?.linkTypes.map((l) => l.code) ?? []))].sort()
   const targets = useMemo(() => run.data ? [
     { group: 'Champs', items: [{ value: 'ignore', label: 'Ignorer la colonne' }, ...FIELDS[run.data.kind].map(([value, label]) => ({ value, label }))] },
-    { group: 'Attributs', items: attributes.map((a) => ({ value: `attr:${a.code}`, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` })) }
-  ] : [], [attributes, run.data?.kind])
+    { group: 'Attributs', items: attributes.map((a) => ({ value: `attr:${a.code}`, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` })) },
+    ...(linkCodes.length ? [{ group: 'Liens (codes séparés par « | »)', items: linkCodes.map((code) => ({ value: `link:${code}`, label: `Liens ${code}` })) }] : [])
+  ] : [], [attributes, run.data?.kind, linkCodes.join()])
 
   const saveMapping = async () => {
     setProblem(null)
@@ -64,7 +72,8 @@ export function ImportDetail() {
   const running = r.status === 'running' || r.status === 'queued'
   const setTarget = (column: string, value: string | null, locale: string | null) => {
     let t: ImportTarget = { field: 'ignore' }
-    if (value?.startsWith('attr:')) {
+    if (value?.startsWith('link:')) t = { link: value.slice(5) }
+    else if (value?.startsWith('attr:')) {
       const a = byCode.get(value.slice(5))!
       t = a.localizable ? { attribute: a.code, locale: locale ?? locales[0]?.code ?? '' } : { attribute: a.code }
     } else if (value === 'label') t = { field: 'label', locale: locale ?? locales[0]?.code ?? '' }

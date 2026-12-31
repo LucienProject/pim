@@ -281,8 +281,18 @@ Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](
   (existence, type, nombre, pas de doublon, pas de lien vers soi-même ; un produit hors des branches du
   profil est introuvable). Un changement de liens est une modification du produit : nouvelle version,
   historique, réindexation. Supprimer un produit ou un média retire les liens qui y menaient, de même.
+- **Liens sur les nœuds** (migration 0010), comme sur les classifications de l'ancien PIM : un nœud typé
+  porte les liens des types de lien de son type (bannière de rayon, produits mis en vitrine), avec les
+  mêmes contrôles (`links` de `GET/PATCH /categories/:code`). Un nœud qui change de type perd les liens
+  de l'ancien type.
+- **Import des liens** : une colonne `link[<type>]` (comme dans nos exports) porte les codes liés,
+  séparés par `|` ; elle remplace les liens de ce type. Une cellule vide est ignorée, sauf avec l'option
+  « effacer ». Chaque ligne est contrôlée (type de lien du type, cibles existantes et du bon type, nombre,
+  doublons, lien vers soi-même) ; un produit lié doit exister ou être créé dans le même lot. Des liens
+  identiques ne comptent pas comme une modification. Même chose pour l'import de l'arborescence.
 - **Export** : les liens de chaque produit (champ `links` en JSONL, colonnes `link[<type>]` en CSV), et
-  `medias.csv`, la description des médias liés ; les fichiers eux-mêmes se téléchargent par l'API.
+  `medias.csv`, la description des médias liés ; les fichiers eux-mêmes se téléchargent par l'API. Un
+  export CSV se réimporte avec ses liens, sans rien changer.
 
 ## Worker
 
@@ -380,7 +390,7 @@ npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et clie
 | En-tête | Espace courant (et changement d'espace), compte, changement de mot de passe, déconnexion |
 | Produits | Recherche par branche, type et conditions sur des attributs filtrables ; pages de 100 ; ouverture par code |
 | Fiche produit | Valeurs dans une langue à la fois ; attributs renseignés d'abord, les 2 000 par recherche ou par pages ; nœud interne ; enregistrement avec contrôle de version |
-| Arborescence | Arbre, fiche du nœud (libellé, parent, position, type, actif, attributs), création, suppression, lien vers ses produits |
+| Arborescence | Arbre, fiche du nœud (libellé, parent, position, type, actif, attributs, liens), création, suppression, lien vers ses produits |
 | Imports | Dépôt CSV/XLSX, correspondance colonne par colonne avec exemples, options, vérification puis import, compteurs et erreurs, rapport complet |
 | Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
 | Médias | Dépôt de fichiers, grille de vignettes, recherche, fiche du média (aperçu, nom, métadonnées, produits liés, suppression) |
@@ -397,9 +407,9 @@ choisie (et ce qui manque) ; les listes se remplissent par leurs libellés ; les
 avec un choix dans la médiathèque (ou l'envoi de nouveaux fichiers) et un ordre modifiable. La recherche filtre aussi sur une
 complétude et sur une valeur de liste.
 
-Onze parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
+Douze parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
 fiche, conflit de version, arborescence, import complet, export, modèle, inscription, invitation d'un
-lecteur, modèle enrichi, médias et liens). Un test vérifie aussi que `web/openapi.json` correspond
+lecteur, modèle enrichi, médias et liens, liens d'un nœud). Un test vérifie aussi que `web/openapi.json` correspond
 à l'API : modifier l'API sans régénérer les types du front fait échouer `npm test`.
 
 ## Démarrer
@@ -476,10 +486,11 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Modèle enrichi : pas d'import ni d'export des listes de valeurs elles-mêmes ; la fiche charge la liste
   de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
   groupes du dernier niveau ; ici, tout niveau est permis.
-- Médias et liens : pas encore d'import des liens (les colonnes `link[…]` d'un export réimporté sont
-  ignorées) ; les médias n'ont ni attributs, ni classement, ni étiquettes, et les nœuds n'ont pas de liens
-  (l'ancien PIM le permet) ; les fichiers sont sur disque, à partager entre l'API et les workers ;
-  supprimer un type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).
+- Médias et liens : les médias n'ont ni attributs, ni classement, ni étiquettes ; l'ancien PIM pose aussi
+  des liens sur les valeurs de liste et les variantes, pas encore ici ; les liens des nœuds n'ont pas
+  d'historique (les nœuds n'en ont pas) ; à l'import, un produit lié doit exister ou figurer dans le même
+  lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
+  type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
   libellé), et l'application n'est pas encore servie par l'API en production (seulement en
   développement, par le relais de Vite).

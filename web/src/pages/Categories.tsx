@@ -9,6 +9,7 @@ import { api, unwrap, type Category } from '../api/client'
 import { categoryLabel, useCategories, useDocumentType, useDocumentTypes, useLocales } from '../api/model'
 import { AttributeEditor, toPatch, type Edits } from '../components/AttributeEditor'
 import { CategorySelect } from '../components/CategorySelect'
+import { LinksEditor } from '../components/LinksEditor'
 import { useMe } from '../session'
 
 /** Liste à plat -> arbre, enfants triés par position puis code. */
@@ -69,6 +70,7 @@ function NodePanel({ code, onDeleted }: { code: string; onDeleted: () => void })
   const { data: locales = [] } = useLocales()
   const [form, setForm] = useState<{ label: string; position: number; active: boolean; type: string | null; parent: string | null } | null>(null)
   const [edits, setEdits] = useState<Edits>({})
+  const [linkEdits, setLinkEdits] = useState<Record<string, string[]>>({})
   const [locale, setLocale] = useState('fr_FR')
   const type = useDocumentType(form?.type ?? node.data?.type)
   useEffect(() => {
@@ -82,9 +84,11 @@ function NodePanel({ code, onDeleted }: { code: string; onDeleted: () => void })
   const save = useMutation({
     mutationFn: () => unwrap(api.PATCH('/categories/{code}', { params: { path: { code } }, body: {
       labels: { ...node.data!.labels, fr_FR: form!.label }, position: form!.position, active: form!.active, type: form!.type, parent: form!.parent,
-      ...(type.data ? toPatch(type.data.attributes, edits) : {})
+      ...(type.data ? toPatch(type.data.attributes, edits) : {}),
+      // Les liens ne valent que pour le type actuel du nœud : changer de type les retire.
+      ...(Object.keys(linkEdits).length && form!.type === node.data!.type ? { links: linkEdits } : {})
     } })),
-    onSuccess: (c) => { refresh(c); setEdits({}); notifications.show({ color: 'green', message: 'Nœud enregistré' }) },
+    onSuccess: (c) => { refresh(c); setEdits({}); setLinkEdits({}); notifications.show({ color: 'green', message: 'Nœud enregistré' }) },
     onError: (e) => notifications.show({ color: 'red', message: e.message, autoClose: false })
   })
   const remove = useMutation({
@@ -132,6 +136,17 @@ function NodePanel({ code, onDeleted }: { code: string; onDeleted: () => void })
           </Group>
           <AttributeEditor attributes={type.data.attributes} groups={type.data.groups} readOnly={!admin} stored={{ values: node.data.values ?? {}, translations: node.data.translations ?? {} }}
             edits={edits} locale={locale} onEdit={(key, v) => setEdits((e) => ({ ...e, [key]: v }))} />
+        </Card>
+      )}
+      {type.data && type.data.linkTypes.length > 0 && form.type === node.data.type && (
+        <Card withBorder>
+          <Text fw={600} mb="sm">Liens du nœud</Text>
+          <LinksEditor linkTypes={type.data.linkTypes} stored={node.data.links ?? {}} edits={linkEdits} locale={locale} readOnly={!admin}
+            onChange={(t, codes) => setLinkEdits((e) => {
+              const next = { ...e, [t]: codes }
+              if ((node.data!.links?.[t] ?? []).join() === codes.join()) delete next[t]
+              return next
+            })} />
         </Card>
       )}
       <Text size="xs" c="dimmed">Un nœud qui contient des produits ne peut pas recevoir de sous-nœud ; seules les feuilles reçoivent des produits.</Text>

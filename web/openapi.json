@@ -2083,6 +2083,19 @@
                 "$ref": "#/components/schemas/Value"
               }
             }
+          },
+          "links": {
+            "description": "codes liés, par type de lien",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
@@ -2206,6 +2219,20 @@
                 ]
               }
             }
+          },
+          "links": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "maxItems": 1000,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type"
           }
         },
         "additionalProperties": false
@@ -2742,6 +2769,19 @@
               "attribute"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "link": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "link"
+            ],
+            "additionalProperties": false,
+            "description": "type de lien : codes liés séparés par « | »"
           }
         ]
       },

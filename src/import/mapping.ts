@@ -7,8 +7,11 @@ import type { Cell } from './read.ts'
 
 export type Kind = 'products' | 'categories'
 export type Field = 'code' | 'type' | 'category' | 'parent' | 'position' | 'active' | 'ignore'
-/** Cible d'une colonne : un champ, un libellé traduit (arborescence), ou un attribut (traduit ou non). */
-export type Target = { field: Field } | { field: 'label'; locale: string } | { attribute: string; locale?: string }
+/**
+ * Cible d'une colonne : un champ, un libellé traduit (arborescence), un attribut (traduit ou non), ou un type
+ * de lien (« link[visuels] » : codes des produits ou des médias liés, séparés par « | »).
+ */
+export type Target = { field: Field } | { field: 'label'; locale: string } | { attribute: string; locale?: string } | { link: string }
 export type Mapping = Record<string, Target>
 
 export type Options = {
@@ -42,6 +45,9 @@ export function proposeMapping(model: Model, kind: Kind, header: string[]): { ma
     const m = LOCALIZED.exec(name)
     const field = FIELDS[kind].find((f) => f === name && f !== 'ignore')
     if (field) mapping[column] = { field }
+    else if (m?.[1] === 'link' && [...linkCodes(model, kind)].some((x) => x.toLowerCase() === m[2])) {
+      mapping[column] = { link: [...linkCodes(model, kind)].find((x) => x.toLowerCase() === m[2])! }
+    }
     else if (kind === 'categories' && m?.[1] === 'label' && locales.has(m[2]!)) mapping[column] = { field: 'label', locale: locales.get(m[2]!)!.code }
     else if (m && attributes.get(m[1]!)?.localizable && locales.has(m[2]!)) {
       mapping[column] = { attribute: attributes.get(m[1]!)!.code, locale: locales.get(m[2]!)!.code }
@@ -55,13 +61,29 @@ export function proposeMapping(model: Model, kind: Kind, header: string[]): { ma
 }
 
 /** Vérifie une correspondance saisie : colonnes du fichier, cibles existantes, colonne « code » unique et présente. */
+/** Codes des types de lien des types de produit, ou des types de nœud, selon l'import. */
+function linkCodes(model: Model, kind: Kind): Set<string> {
+  const wanted = kind === 'products' ? 'product' : 'category'
+  return new Set([...model.linkTypes.values()].filter((l) => model.types.get(l.typeId)?.kind === wanted).map((l) => l.code))
+}
+
+/** Cellule de liens : codes séparés par « | », sans doublon. */
+export function parseLinks(c: Cell): string[] {
+  const codes = String(c).split(MULTI_SEPARATOR).map((x) => x.trim()).filter(Boolean)
+  if (new Set(codes).size !== codes.length) throw new InvalidError('une cible apparaît deux fois')
+  return codes
+}
+
 export function checkMapping(model: Model, kind: Kind, header: string[], mapping: Mapping): void {
   const errors: string[] = []
   const used = new Map<string, string>()
   for (const [column, target] of Object.entries(mapping)) {
     if (!header.includes(column)) errors.push(`colonne « ${column} » absente du fichier`)
     let key: string
-    if ('attribute' in target) {
+    if ('link' in target) {
+      if (!linkCodes(model, kind).has(target.link)) errors.push(`${column} : type de lien « ${target.link} » inconnu pour cet import`)
+      key = `link|${target.link}`
+    } else if ('attribute' in target) {
       const a = model.byCode.attributes.get(target.attribute)
       if (!a) { errors.push(`${column} : attribut « ${target.attribute} » inconnu`); continue }
       if (a.localizable !== (target.locale !== undefined)) errors.push(`${column} : « ${a.code} » ${a.localizable ? 'demande une langue' : "n'est pas traduisible"}`)

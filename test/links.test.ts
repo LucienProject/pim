@@ -199,3 +199,91 @@ test('supprimer une cible ou un type de lien retire les liens des fiches, avec u
   assert.equal(await version(), ++v)
   assert.equal((await call({ method: 'PATCH', url: '/document-types/shoes', body: { linkTypes: [{ code: 'visuels', target: 'product' }] } })).status, 409, 'cible figée une fois des liens posés')
 })
+
+test('liens sur les nœuds : types de lien du type de nœud, retirés si le nœud change de type', async () => {
+  await call({ method: 'POST', url: '/document-types', body: { code: 'rayon', kind: 'category', linkTypes: [
+    { code: 'banniere', target: 'asset', maxItems: 1 }, { code: 'vitrine', target: 'product' }
+  ] } })
+  await call({ method: 'POST', url: '/document-types', body: { code: 'autre_rayon', kind: 'category' } })
+  assert.equal((await call({ method: 'POST', url: '/categories', body: { code: 'catalogue', type: 'rayon' } })).status, 201)
+  const patched = await call({ method: 'PATCH', url: '/categories/catalogue', body: { links: { banniere: ['fiche'], vitrine: ['P1', 'SAC-1'] } } })
+  assert.equal(patched.status, 200, JSON.stringify(patched.body))
+  assert.deepEqual(patched.body.links, { banniere: ['fiche'], vitrine: ['P1', 'SAC-1'] })
+  assert.equal((await call({ method: 'PATCH', url: '/categories/catalogue', body: { links: { banniere: ['fiche', 'visuel-ete-2027'] } } })).status, 422, 'une bannière au plus')
+  assert.equal((await call({ method: 'PATCH', url: '/categories/catalogue', body: { links: { vitrine: ['INCONNU'] } } })).status, 422)
+  // Le média supprimé quitte aussi les nœuds.
+  assert.equal((await call({ method: 'POST', url: '/media?name=bandeau.png', raw: await png(30, 10), type: 'image/png' })).status, 201)
+  await call({ method: 'PATCH', url: '/categories/catalogue', body: { links: { banniere: ['bandeau'] } } })
+  await call({ method: 'DELETE', url: '/media/bandeau' })
+  assert.deepEqual((await call({ url: '/categories/catalogue' })).body.links, { vitrine: ['P1', 'SAC-1'] })
+  await call({ method: 'PATCH', url: '/categories/catalogue', body: { type: 'autre_rayon' } })
+  assert.deepEqual((await call({ url: '/categories/catalogue' })).body.links, {}, 'nouveau type, sans ces types de lien')
+  await call({ method: 'PATCH', url: '/categories/catalogue', body: { type: 'rayon' } })
+})
+
+/** Dépose un CSV, lance l'import et attend la fin du worker ; rend l'import. */
+async function importCsv(name: string, csv: string, kind = 'products', options: object = {}) {
+  const draft = await call({ method: 'POST', url: `/imports?kind=${kind}&name=${name}`, raw: Buffer.from(csv), type: 'text/csv' })
+  assert.equal(draft.status, 201, JSON.stringify(draft.body))
+  if (Object.keys(options).length) await call({ method: 'PATCH', url: `/imports/${draft.body.id}`, body: { options } })
+  assert.equal((await call({ method: 'POST', url: `/imports/${draft.body.id}/run`, body: {} })).status, 202)
+  for (let i = 0; i < 200; i++) {
+    const r = (await call({ url: `/imports/${draft.body.id}` })).body
+    if (r.status !== 'queued' && r.status !== 'running') return r
+    await new Promise((res) => setTimeout(res, 25))
+  }
+  assert.fail('import jamais terminé')
+}
+
+test('import des liens de produits : colonnes link[…], codes séparés par « | », contrôlés ligne par ligne', async () => {
+  await call({ method: 'PATCH', url: '/document-types/shoes', body: { linkTypes: [
+    { code: 'visuels', target: 'asset', maxItems: 3 }, { code: 'accessoires', target: 'product', targetType: 'bags' }
+  ] } })
+  const r = await importCsv('liens.csv', [
+    'code,type,link[visuels],link[accessoires]',
+    'L1,shoes,fiche | visuel-ete-2027,SAC-1|NOUVEAU-SAC',
+    'NOUVEAU-SAC,bags,,',
+    'L2,shoes,inconnu,',
+    'L3,shoes,,AUTRE',
+    'L4,shoes,fiche|fiche,',
+    'P1,shoes,visuel-ete-2027,'
+  ].join('\n'))
+  assert.deepEqual(r.counts, { rows: 6, created: 2, updated: 1, unchanged: 0, failed: 3 }, JSON.stringify(r.errors))
+  assert.deepEqual(r.errors.map((e: any) => [e.line, e.column]).sort((x: any, y: any) => x[0] - y[0]),
+    [[4, 'link[visuels]'], [5, 'link[accessoires]'], [6, 'link[visuels]']])
+  assert.deepEqual((await call({ url: '/products/L1' })).body.links, { visuels: ['fiche', 'visuel-ete-2027'], accessoires: ['SAC-1', 'NOUVEAU-SAC'] },
+    'un produit créé dans le même lot peut être lié')
+  assert.deepEqual((await call({ url: '/products/P1' })).body.links, { visuels: ['visuel-ete-2027'] })
+  // Le même fichier, réimporté : rien ne change (les liens identiques ne comptent pas).
+  const again = await importCsv('liens.csv', 'code,link[visuels]\nL1,fiche|visuel-ete-2027\n')
+  assert.deepEqual(again.counts, { rows: 1, created: 0, updated: 0, unchanged: 1, failed: 0 })
+  // Cellule vide : ignorée, sauf avec l'option « effacer ».
+  const erased = await importCsv('effacer.csv', 'code,link[visuels]\nL1,\n', 'products', { emptyValues: 'erase' })
+  assert.equal(erased.counts.updated, 1)
+  assert.deepEqual((await call({ url: '/products/L1' })).body.links, { accessoires: ['SAC-1', 'NOUVEAU-SAC'] })
+})
+
+test('import des liens de nœuds, et l’export se réimporte avec ses liens', async () => {
+  const r = await importCsv('noeuds.csv', 'code,type,link[vitrine],link[banniere]\ncatalogue,rayon,L1|P1,fiche\n', 'categories')
+  assert.deepEqual(r.counts, { rows: 1, created: 0, updated: 1, unchanged: 0, failed: 0 }, JSON.stringify(r.errors))
+  assert.deepEqual((await call({ url: '/categories/catalogue' })).body.links, { banniere: ['fiche'], vitrine: ['L1', 'P1'] })
+  // Un export CSV de canal contient les colonnes link[…] : le réimporter ne change rien.
+  const started = await call({ method: 'POST', url: '/channels/web/exports', body: { format: 'csv' } })
+  let run: any
+  for (let i = 0; i < 200 && run?.status !== 'done'; i++) {
+    run = (await call({ url: `/exports/${started.body.id}` })).body
+    await new Promise((res) => setTimeout(res, 25))
+  }
+  const zip = await yauzl.fromBufferPromise((await call({ url: `/exports/${started.body.id}/file` })).raw)
+  let shoes = ''
+  for await (const entry of zip.eachEntry()) {
+    if (entry.fileName !== 'produits_shoes.csv') continue
+    const chunks: Buffer[] = []
+    for await (const chunk of await zip.openReadStreamPromise(entry)) chunks.push(chunk as Buffer)
+    shoes = Buffer.concat(chunks).toString('utf8')
+  }
+  assert.match(shoes, /link\[visuels\]/)
+  const again = await importCsv('produits_shoes.csv', shoes)
+  assert.equal(again.counts.updated, 0, JSON.stringify(again.errors))
+  assert.equal(again.counts.failed, 0)
+})

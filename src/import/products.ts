@@ -2,7 +2,8 @@
 // Un lot = une transaction et quelques requêtes groupées, quel que soit le nombre de valeurs.
 import type pg from 'pg'
 import { categoryPath, NO_LOCALE, type Attribute, type Model, type Value } from '../model.ts'
-import { isEmpty, parseCell, type Mapping, type OptionLabels, type Options } from './mapping.ts'
+import { LINKS, replaceLinks, sameList } from '../links.ts'
+import { isEmpty, parseCell, parseLinks, type Mapping, type OptionLabels, type Options } from './mapping.ts'
 import type { Row } from './read.ts'
 
 export type RowError = { line: number; column?: string; code?: string; message: string }
@@ -13,6 +14,8 @@ type Column = { index: number; name: string }
 export type Plan = {
   code: Column; type?: Column; category?: Column
   values: (Column & { attribute: Attribute; localeId: number })[]
+  /** Colonnes de liens : « link[visuels] ». */
+  links: (Column & { link: string })[]
   model: Model; options: Options; defaultType?: number
   labels?: OptionLabels
   /** Attributs autorisés par type de produit. */
@@ -25,13 +28,16 @@ export type Plan = {
 export type Parsed = {
   line: number; code: string; typeId?: number; category?: number | null
   set: Map<number, Map<number, Value>>; erase: Map<number, Set<number>>
+  /** Liens par type de lien ; une liste vide retire les liens du type (cellule vide et option « effacer »). */
+  links: Map<string, string[]>
 }
 
 export function plan(model: Model, header: string[], mapping: Mapping, options: Options, typeAttributes: Map<number, Set<number>>, labels?: OptionLabels): Plan {
-  const p: Plan = { code: undefined!, values: [], model, options, typeAttributes, labels, locales: [], defaultType: options.type ? model.byCode.types.get(options.type)!.id : undefined }
+  const p: Plan = { code: undefined!, values: [], links: [], model, options, typeAttributes, labels, locales: [], defaultType: options.type ? model.byCode.types.get(options.type)!.id : undefined }
   for (const [name, target] of Object.entries(mapping)) {
     const index = header.indexOf(name)
-    if ('attribute' in target) {
+    if ('link' in target) p.links.push({ index, name, link: target.link })
+    else if ('attribute' in target) {
       p.values.push({ index, name, attribute: model.byCode.attributes.get(target.attribute)!, localeId: target.locale ? model.byCode.locales.get(target.locale)!.id : NO_LOCALE })
     } else if (target.field === 'code' || target.field === 'type' || target.field === 'category') p[target.field] = { index, name }
   }
@@ -48,7 +54,7 @@ export function parseRow(p: Plan, row: Row): { parsed?: Parsed; errors: RowError
   const fail = (column: string | undefined, message: string) => errors.push({ line: row.line, column, code: code || undefined, message })
   if (!code) fail(p.code.name, 'code manquant')
   else if (code.length > 255) fail(p.code.name, 'code trop long (255 caractères au plus)')
-  const parsed: Parsed = { line: row.line, code, set: new Map(), erase: new Map() }
+  const parsed: Parsed = { line: row.line, code, set: new Map(), erase: new Map(), links: new Map() }
   const erase = p.options.emptyValues === 'erase'
 
   if (p.type && !isEmpty(row.cells[p.type.index] ?? null)) {
@@ -79,6 +85,11 @@ export function parseRow(p: Plan, row: Row): { parsed?: Parsed; errors: RowError
     } catch (e) {
       fail(v.name, (e as Error).message)
     }
+  }
+  for (const l of p.links) {
+    const cell = row.cells[l.index] ?? null
+    if (isEmpty(cell)) { if (erase) parsed.links.set(l.link, []); continue }
+    try { parsed.links.set(l.link, parseLinks(cell)) } catch (e) { fail(l.name, (e as Error).message) }
   }
   return errors.length ? { errors } : { parsed, errors }
 }
@@ -115,14 +126,64 @@ export async function writeBatch(c: pg.ClientBase, p: Plan, rows: Parsed[], auth
     work.push({ row, ex, typeId, id: ex?.id })
   }
 
+  // Liens : cibles du lot résolues d'un coup. Un produit lié doit exister, ou être créé dans ce même lot.
+  const linked = [...new Set(work.flatMap((w) => [...w.row.links.values()].flat()))]
+  const targets = new Map<string, { id?: number; typeId: number }>()
+  const assets = new Map<string, number>()
+  if (linked.length) {
+    const { rows: ps } = await c.query<{ id: number; code: string; document_type_id: number }>('SELECT id, code, document_type_id FROM product WHERE code = ANY($1)', [linked])
+    for (const x of ps) targets.set(x.code, { id: x.id, typeId: x.document_type_id })
+    for (const w of work) if (!targets.has(w.row.code)) targets.set(w.row.code, { typeId: w.typeId })
+    const { rows: as } = await c.query<{ id: number; code: string }>('SELECT id, code FROM asset WHERE code = ANY($1)', [linked])
+    for (const x of as) assets.set(x.code, x.id)
+  }
+  const invalid = new Set<Parsed>()
+  for (const w of work) {
+    for (const [code, list] of w.row.links) {
+      const fail = (message: string) => { errors.push({ line: w.row.line, code: w.row.code, column: `link[${code}]`, message }); invalid.add(w.row) }
+      const lt = p.model.typeLinks.get(w.typeId)?.find((x) => x.code === code)
+      if (!lt) { fail(`type de lien « ${code} » absent du type « ${p.model.types.get(w.typeId)!.code} »`); continue }
+      if (lt.maxItems !== null && list.length > lt.maxItems) fail(`${lt.maxItems} lien(s) au plus`)
+      if (lt.target === 'asset') {
+        const unknown = list.filter((x) => !assets.has(x))
+        if (unknown.length) fail(`média(s) introuvable(s) : ${unknown.join(', ')}`)
+      } else {
+        if (list.includes(w.row.code)) fail('un produit ne se lie pas à lui-même')
+        const unknown = list.filter((x) => !targets.has(x))
+        if (unknown.length) fail(`produit(s) introuvable(s) : ${unknown.join(', ')}`)
+        const wrong = list.filter((x) => lt.targetTypeId !== null && targets.has(x) && targets.get(x)!.typeId !== lt.targetTypeId)
+        if (wrong.length) fail(`${wrong.join(', ')} : pas un produit « ${p.model.types.get(lt.targetTypeId!)!.code} »`)
+      }
+    }
+  }
+  if (invalid.size) work.splice(0, work.length, ...work.filter((w) => !invalid.has(w.row)))
+
   const created = work.filter((w) => !w.ex)
   if (created.length) {
     const { rows: ids } = await c.query<{ id: number; code: string }>(
       `INSERT INTO product (document_type_id, code, category_id) SELECT * FROM unnest($1::int[], $2::text[], $3::int[]) RETURNING id, code`,
       [created.map((w) => w.typeId), created.map((w) => w.row.code), created.map((w) => w.row.category ?? null)])
     const byCode = new Map(ids.map((r) => [r.code, r.id]))
-    for (const w of created) w.id = byCode.get(w.row.code)!
+    for (const w of created) {
+      w.id = byCode.get(w.row.code)!
+      if (targets.has(w.row.code)) targets.get(w.row.code)!.id = w.id
+    }
   }
+
+  // Liens actuels des produits existants qui en reçoivent, pour ne réécrire que ce qui change.
+  const currentLinks = new Map<number, Map<number, string[]>>()
+  const withLinks = work.filter((w) => w.ex && w.row.links.size).map((w) => w.id)
+  if (withLinks.length) {
+    const { rows: ls } = await c.query<{ product_id: number; link_type_id: number; code: string }>(
+      `SELECT l.product_id, l.link_type_id, coalesce(p.code, a.code) AS code FROM product_link l
+       LEFT JOIN product p ON p.id = l.target_product_id LEFT JOIN asset a ON a.id = l.target_asset_id
+       WHERE l.product_id = ANY($1::bigint[]) ORDER BY l.product_id, l.link_type_id, l.position`, [withLinks])
+    for (const l of ls) {
+      const m = currentLinks.get(Number(l.product_id)) ?? currentLinks.set(Number(l.product_id), new Map()).get(Number(l.product_id))!
+      ;(m.get(l.link_type_id) ?? m.set(l.link_type_id, []).get(l.link_type_id)!).push(l.code)
+    }
+  }
+  const linkWrites: { id: number; linkTypeId: number; target: 'product' | 'asset'; ids: number[] }[] = []
 
   // Valeurs actuelles des produits existants, pour ne rien réécrire d'inchangé et tenir l'historique.
   const current = new Map<number, Map<number, Record<string, Value>>>()
@@ -161,6 +222,13 @@ export async function writeBatch(c: pg.ClientBase, p: Plan, rows: Parsed[], auth
       }
       if (history.some((h: any) => h.localeId === locale)) values.push({ id, locale, json: JSON.stringify(after) })
     }
+    for (const [code, list] of w.row.links) {
+      const lt = p.model.typeLinks.get(w.typeId)!.find((x) => x.code === code)!
+      const previous = currentLinks.get(id)?.get(lt.id) ?? []
+      if (sameList(previous, list)) continue
+      linkWrites.push({ id, linkTypeId: lt.id, target: lt.target, ids: list.map((x) => (lt.target === 'asset' ? assets.get(x)! : targets.get(x)!.id!)) })
+      history.push({ links: { type: code, before: previous, after: list } })
+    }
     if (!w.ex) {
       logs.push({ id, version: 1, changes: [{ created: { type: p.model.types.get(w.typeId)!.code, category: categoryPath(p.model, w.row.category ?? null) } }, ...history] })
       outcomes.push([w.row, 'created'])
@@ -179,6 +247,7 @@ export async function writeBatch(c: pg.ClientBase, p: Plan, rows: Parsed[], auth
        ON CONFLICT (product_id, locale_id) DO UPDATE SET values = excluded.values`,
       [values.map((v) => v.id), values.map((v) => v.locale), values.map((v) => v.json)])
   }
+  for (const l of linkWrites) await replaceLinks(c, LINKS.product, l.id, l.linkTypeId, l.target, l.ids)
   if (updates.length) {
     // Le nœud et la version changent ensemble ; les déclencheurs vérifient feuilles et plafond pour tout le lot.
     const { rows: versions } = await c.query<{ id: number; version: number }>(

@@ -3,17 +3,20 @@ import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
 import { InvalidError, NotFoundError } from './errors.ts'
 import { categoryPath, loadModel, type Model, type Value } from './model.ts'
+import { groupLinks, LINKS, readLinks, writeLinks, type LinksInput } from './links.ts'
 import { toChanges, toCodes, VALUES, writeValues, type Change, type ValuesInput } from './products.ts'
 
 export type CategoryInput = {
   code: string; parent?: string | null; position?: number; active?: boolean
   labels?: Record<string, string>; type?: string | null
 }
-export type CategoryPatch = Omit<Partial<CategoryInput>, 'code'> & ValuesInput
+export type CategoryPatch = Omit<Partial<CategoryInput>, 'code'> & ValuesInput & { links?: LinksInput }
 export type CategoryView = {
   code: string; parent: string | null; path: string; position: number; active: boolean
   labels: Record<string, string>; type: string | null
   values?: Record<string, Value>; translations?: Record<string, Record<string, Value>>
+  /** Codes liés, par type de lien du type du nœud. */
+  links?: Record<string, string[]>
 }
 
 type Row = { id: number; parent_id: number | null; code: string; position: number; active: boolean; labels: Record<string, string>; document_type_id: number | null }
@@ -42,7 +45,8 @@ export async function getCategory(t: Tenant, code: string): Promise<CategoryView
     const r = await find(c, code)
     const { rows } = await c.query<{ locale_id: number; values: Record<string, Value> }>(
       'SELECT locale_id, values FROM category_values WHERE category_id = $1', [r.id])
-    return { ...summary(model, r), ...toCodes(model, rows, model.typeAttributes.get(r.document_type_id ?? -1)) }
+    const { links } = groupLinks(model, await readLinks(c, LINKS.category, r.id))
+    return { ...summary(model, r), ...toCodes(model, rows, model.typeAttributes.get(r.document_type_id ?? -1)), links }
   })
 }
 
@@ -70,8 +74,14 @@ export async function patchCategory(t: Tenant, code: string, patch: CategoryPatc
     }
     await c.query('UPDATE category SET parent_id = $2, position = $3, active = $4, labels = $5, document_type_id = $6 WHERE id = $1',
       [r.id, next.parent_id, next.position, next.active, next.labels, next.document_type_id])
+    // Un nœud qui change de type perd les liens des types de lien de l'ancien type.
+    if (next.document_type_id !== r.document_type_id) {
+      await c.query('DELETE FROM category_link l USING link_type t WHERE l.link_type_id = t.id AND l.category_id = $1 AND t.document_type_id IS DISTINCT FROM $2',
+        [r.id, next.document_type_id])
+    }
     const changes = toChanges(model, patch)
     if (changes.length) await writeCategoryValues(c, model, r.id, next.document_type_id, changes)
+    if (patch.links) await writeLinks(c, model, LINKS.category, { id: r.id, typeId: next.document_type_id }, patch.links)
   })
   return getCategory(t, code)
 }

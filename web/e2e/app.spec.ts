@@ -376,3 +376,22 @@ test('médias et liens : une image envoyée, liée à une fiche, et la complétu
   expect((await api(page, 'DELETE', '/document-types/lampes')).status()).toBe(204)
   expect((await api(page, 'DELETE', '/media/lampe-neon')).status()).toBe(204)
 })
+
+test('liens sur un nœud : un produit mis en vitrine dans un rayon', async ({ page }) => {
+  // Le type de nœud « rayon » reçoit un type de lien vers des produits.
+  const rayon = await (await api(page, 'GET', '/document-types/rayon')).json()
+  expect((await api(page, 'PATCH', '/document-types/rayon', { attributes: rayon.attributes.map((a: { code: string }) => a.code),
+    linkTypes: [{ code: 'vitrine', labels: { fr_FR: 'Vitrine' }, target: 'product', maxItems: 4 }] })).status()).toBe(200)
+  await login(page)
+  await page.getByRole('link', { name: 'Arborescence' }).click()
+  await page.getByText('Rayon textile', { exact: true }).click()
+  await expect(page.getByText('Liens du nœud')).toBeVisible()
+  await page.getByLabel('Code du produit à lier').fill('SKU-00000005')
+  await page.getByRole('button', { name: 'Lier' }).click()
+  await expect(page.getByRole('link', { name: 'SKU-00000005' })).toBeVisible()
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Nœud enregistré')).toBeVisible()
+  await shot(page, '17-noeud-liens')
+  expect((await (await api(page, 'GET', '/categories/textile')).json()).links).toEqual({ vitrine: ['SKU-00000005'] })
+  await api(page, 'PATCH', '/document-types/rayon', { linkTypes: [] })
+})
