@@ -248,9 +248,13 @@ Comme dans l'ancien PIM : listes de valeurs, groupes d'attributs, règles de val
   bornes d'une date. Vérifiées par l'API et l'import ; une nouvelle règle vaut pour les écritures
   suivantes, sans revérifier les valeurs déjà saisies.
 - **Groupes** : sections nommées et ordonnées de chaque type, imbriquées sur trois niveaux au plus sous
-  le type, comme dans l'ancien PIM (migration 0008). Un attribut appartient à un groupe de son type, à
-  n'importe quel niveau, ou à aucun ; la fiche s'affiche par groupes et sous-groupes. Supprimer un groupe
-  laisse ses attributs sans groupe ; dans l'écran Modèle, ses sous-groupes remontent d'un niveau.
+  le type, comme dans l'ancien PIM (migration 0008). Comme lui (`LEAF_LEVEL = 3`), un attribut ne se range
+  que dans un groupe de niveau 3 exactement (par exemple onglet › section › bloc), ou reste sans groupe
+  (migration 0015) : l'API refuse le reste avec la liste des attributs fautifs, y compris quand on déplace un
+  groupe ou supprime son parent, et la base le garantit à la validation. La fiche s'affiche par groupes et
+  sous-groupes. Supprimer un groupe laisse ses attributs sans groupe ; dans l'écran Modèle, ses sous-groupes
+  remontent d'un niveau, et les attributs qui ne sont plus au niveau 3 repartent sans groupe (signalé avant
+  l'enregistrement).
 - **Complétudes** : pour un type, des listes nommées d'attributs à remplir (« web », « print »…), et un
   nombre minimal de liens par type de lien (« 2 visuels »). Chaque attribut et chaque exigence de liens
   compte pour un élément. Chaque produit reçoit un taux par complétude et par langue (une valeur traduite
@@ -562,8 +566,7 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   terminées.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
 - Modèle enrichi : la fiche charge la liste
-  de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
-  groupes du dernier niveau ; ici, tout niveau est permis.
+  de chaque attribut affiché (une requête par liste).
 - Médias et liens : les médias ne portent pas de liens, n'ont pas de complétude, et ne s'importent pas par
   fichier ; la recherche ne filtre pas sur leurs valeurs d'attributs ; les liens des nœuds et
   des valeurs de liste n'ont pas d'historique ; à l'import, un produit lié doit exister ou figurer dans le même

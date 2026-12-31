@@ -18,6 +18,8 @@ export type TypeAttributeView = AttributeView & { group: string | null }
 export type GroupView = { code: string; labels: Labels; parent: string | null }
 /** Profondeur maximale des groupes sous le type, comme dans l'ancien PIM. */
 export const MAX_GROUP_DEPTH = 3
+/** Comme dans l'ancien PIM (LEAF_LEVEL) : un attribut ne se range que dans un groupe de ce niveau, ou sans groupe. */
+export const LEAF_GROUP_LEVEL = 3
 export type CompletenessView = { code: string; labels: Labels; attributes: string[]; links: { type: string; minimum: number }[] }
 export type LinkTypeView = { code: string; labels: Labels; target: 'product' | 'asset'; targetType: string | null; maxItems: number | null }
 export type DocumentTypeView = {
@@ -446,6 +448,7 @@ export async function createDocumentType(t: Tenant, input: DocumentTypeInput): P
       [input.code, kind, labelsOf(model, input.labels ?? {}), variantTypeOf(model, kind, input.variantType ?? null)])
     const groups = await setGroups(c, model, d!.id, input.groups ?? [])
     await setAttributes(c, d!.id, entriesOf(model, input.attributes ?? []), groups)
+    await assertLeafGroups(c, d!.id)
     if (input.linkTypes) await setLinkTypes(c, model, d!.id, input.linkTypes, 'modèle')
     if (input.completeness) await setCompleteness(c, model, d!.id, input.completeness)
     return readType(c, input.code)
@@ -487,6 +490,7 @@ export async function patchDocumentType(t: Tenant, code: string, patch: Document
       await c.query('DELETE FROM document_type_attribute WHERE document_type_id = $1 AND NOT (attribute_id = ANY($2))', [d.id, next])
       await setAttributes(c, d.id, entries, groups)
     }
+    if (patch.groups || patch.attributes) await assertLeafGroups(c, d.id)
     if (patch.linkTypes) await setLinkTypes(c, model, d.id, patch.linkTypes, 'modèle')
     if (patch.completeness) await setCompleteness(c, model, d.id, patch.completeness)
     return readType(c, code)
@@ -613,6 +617,20 @@ async function setAttributes(c: pg.ClientBase, typeId: number, entries: Entry[],
      ON CONFLICT (document_type_id, attribute_id) DO UPDATE SET position = excluded.position, group_id = excluded.group_id
      WHERE (document_type_attribute.position, document_type_attribute.group_id) IS DISTINCT FROM (excluded.position, excluded.group_id)`,
     [typeId, entries.map((e) => e.id), entries.map(groupOf)])
+}
+
+/**
+ * Un attribut ne se range que dans un groupe de niveau 3 (ou sans groupe), y compris après un déplacement ou la
+ * suppression d'un groupe parent. Vérifié aussi par la base, à la validation.
+ */
+async function assertLeafGroups(c: pg.ClientBase, typeId: number) {
+  const { rows } = await c.query<{ attribute: string; grp: string; depth: number }>(
+    `SELECT a.code AS attribute, g.code AS grp, attribute_group_depth(g.id) AS depth
+     FROM document_type_attribute l JOIN attribute_group g ON g.id = l.group_id JOIN attribute a ON a.id = l.attribute_id
+     WHERE l.document_type_id = $1 AND attribute_group_depth(g.id) <> $2 ORDER BY l.position LIMIT 6`, [typeId, LEAF_GROUP_LEVEL])
+  if (!rows.length) return
+  const list = rows.slice(0, 5).map((r) => `« ${r.attribute} » (groupe « ${r.grp} », niveau ${r.depth})`).join(', ')
+  throw new InvalidError(`un attribut ne se range que dans un groupe de niveau ${LEAF_GROUP_LEVEL}, ou sans groupe : ${list}${rows.length > 5 ? '…' : ''}`)
 }
 
 async function groupIds(c: pg.ClientBase, typeId: number): Promise<Map<string, number>> {

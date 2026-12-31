@@ -252,19 +252,28 @@ test('règles de validation : longueur, bornes, décimales, dates', async () => 
   assert.deepEqual((await M.getAttribute(t, 'weight')).rules, {})
 })
 
+// Comme dans l'ancien PIM, un attribut se range dans un groupe de niveau 3 (onglet › section › bloc), ou sans groupe.
+const SECTIONS = [{ code: 'fiche' }, { code: 'contenu', parent: 'fiche' }]
 test('groupes : sections ordonnées du type ; un code seul garde son groupe', async () => {
   const type = await M.patchDocumentType(t, 'shoes', {
-    groups: [{ code: 'marketing', labels: { fr_FR: 'Marketing' } }, { code: 'logistique' }],
+    groups: [...SECTIONS, { code: 'marketing', labels: { fr_FR: 'Marketing' }, parent: 'contenu' }, { code: 'logistique', parent: 'contenu' }],
     attributes: [{ code: 'name', group: 'marketing' }, { code: 'color', group: 'marketing' }, { code: 'weight', group: 'logistique' },
       'sole', 'height', 'season', 'tags', 'launch']
   })
-  assert.deepEqual(type.groups.map((g) => g.code), ['marketing', 'logistique'])
+  assert.deepEqual(type.groups.map((g) => g.code), ['fiche', 'contenu', 'marketing', 'logistique'])
   assert.deepEqual(type.attributes.slice(0, 4).map((a) => [a.code, a.group]), [['name', 'marketing'], ['color', 'marketing'], ['weight', 'logistique'], ['sole', null]])
   const reordered = await M.patchDocumentType(t, 'shoes', { attributes: ['weight', 'name', 'color', 'sole', 'height', 'season', 'tags', 'launch'] })
   assert.equal(reordered.attributes[0]!.group, 'logistique', 'groupe gardé')
-  const removed = await M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing', labels: { fr_FR: 'Marketing' } }] })
+  const removed = await M.patchDocumentType(t, 'shoes', { groups: [...SECTIONS, { code: 'marketing', labels: { fr_FR: 'Marketing' }, parent: 'contenu' }] })
   assert.equal(removed.attributes.find((a) => a.code === 'weight')!.group, null, 'groupe supprimé : attribut sans groupe')
   await assert.rejects(M.patchDocumentType(t, 'shoes', { attributes: [{ code: 'name', group: 'inconnu' }] }), /groupe « inconnu » inconnu/)
+  // Ni au niveau 1, ni au niveau 2.
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { attributes: [{ code: 'name', group: 'contenu' }] }),
+    /un attribut ne se range que dans un groupe de niveau 3, ou sans groupe : « name » \(groupe « contenu », niveau 2\)/)
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { attributes: [{ code: 'name', group: 'fiche' }] }), /niveau 1/)
+  // La base le garantit aussi, à la validation, quel que soit le chemin.
+  await assert.rejects(sql(`UPDATE document_type_attribute SET group_id = (SELECT id FROM attribute_group WHERE code = 'contenu')
+                            WHERE attribute_id = (SELECT id FROM attribute WHERE code = 'name')`), /groupe « contenu » est au niveau 2/)
 })
 
 test('complétudes : taux par langue avec la langue de repli, et filtre de recherche', async () => {
@@ -291,7 +300,7 @@ test('complétudes : taux par langue avec la langue de repli, et filtre de reche
 test('groupes imbriqués : trois niveaux au plus sous le type, sans boucle', async () => {
   const type = await M.patchDocumentType(t, 'shoes', {
     groups: [{ code: 'textes', parent: 'marketing' }, { code: 'marketing' }, { code: 'courts', parent: 'textes' }],
-    attributes: [{ code: 'name', group: 'courts' }, 'color', 'weight', 'sole', 'height', 'season', 'tags', 'launch']
+    attributes: [{ code: 'name', group: 'courts' }, { code: 'color', group: null }, 'weight', 'sole', 'height', 'season', 'tags', 'launch']
   })
   assert.deepEqual(type.groups.map((g) => [g.code, g.parent]), [['textes', 'marketing'], ['marketing', null], ['courts', 'textes']])
   assert.equal(type.attributes.find((a) => a.code === 'name')!.group, 'courts', 'un attribut peut aller dans un sous-groupe')
@@ -299,8 +308,11 @@ test('groupes imbriqués : trois niveaux au plus sous le type, sans boucle', asy
     { code: 'courts', parent: 'textes' }, { code: 'trop', parent: 'courts' }] }), /3 niveaux au plus/)
   await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'a', parent: 'b' }, { code: 'b', parent: 'a' }] }), /boucle/)
   await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'a', parent: 'inconnu' }] }), /absent de la liste/)
-  // Déplacer un sous-groupe à la racine ; supprimer un groupe laisse ses attributs sans groupe.
-  const moved = await M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing' }, { code: 'courts' }] })
+  // Un groupe qui range des attributs ne quitte pas le niveau 3 : ni en le déplaçant, ni en supprimant son parent.
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing' }, { code: 'courts' }] }), /« name » \(groupe « courts », niveau 1\)/)
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'textes' }, { code: 'courts', parent: 'textes' }] }), /niveau 2/)
+  // Vidé d'abord, il se déplace librement.
+  const moved = await M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing' }, { code: 'courts' }], attributes: [{ code: 'name', group: null }] })
   assert.deepEqual(moved.groups.map((g) => [g.code, g.parent]), [['marketing', null], ['courts', null]])
-  assert.equal(moved.attributes.find((a) => a.code === 'name')!.group, 'courts')
+  assert.equal(moved.attributes.find((a) => a.code === 'name')!.group, null)
 })

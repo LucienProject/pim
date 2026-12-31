@@ -289,11 +289,16 @@ test('modèle enrichi : liste à choix multiple, groupe, complétude jusqu’à 
   await choose(page, /^Attributs \(/, 'matiere', 'Matière (matiere)')
   await page.getByRole('tab', { name: /^Groupes/ }).click()
   const groupsPanel = page.getByRole('tabpanel', { name: /^Groupes/ })
-  await groupsPanel.getByLabel('Nouveau groupe (code)').fill('composition')
-  await groupsPanel.getByLabel('Libellé (fr_FR)').fill('Composition')
-  await groupsPanel.getByRole('button', { name: 'Ajouter' }).click()
+  // Comme dans l'ancien PIM, un attribut se range dans un groupe de niveau 3 : Fiche › Détails › Composition.
+  for (const [code, label] of [['fiche', 'Fiche'], ['details', 'Détails'], ['composition', 'Composition']]) {
+    await groupsPanel.getByLabel('Nouveau groupe (code)').fill(code)
+    await groupsPanel.getByLabel('Libellé (fr_FR)').fill(label)
+    await groupsPanel.getByRole('button', { name: 'Ajouter' }).click()
+  }
+  await choose(page, 'Parent du groupe details', 'Fiche', /^Fiche$/)
+  await choose(page, 'Parent du groupe composition', 'Détails', 'Fiche › Détails')
   await page.getByRole('tab', { name: /^Attributs \(/ }).click()
-  await choose(page, 'Groupe de matiere', 'Composition', 'Composition')
+  await choose(page, 'Groupe de matiere', 'Composition', 'Fiche › Détails › Composition')
   await page.getByRole('tab', { name: /^Complétudes/ }).click()
   const completenessPanel = page.getByRole('tabpanel', { name: /^Complétudes/ })
   await completenessPanel.getByLabel('Nouvelle complétude (code)').fill('web')

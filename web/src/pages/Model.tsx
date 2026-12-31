@@ -20,6 +20,9 @@ const fail = (e: Error) => notifications.show({ color: 'red', message: e.message
 
 /** Après une modification du modèle : tout ce qui en dépend est relu. */
 /** Ce que décrit un type de document. */
+/** Comme dans l'ancien PIM : un attribut ne se range que dans un groupe de niveau 3 (profondeur 2 depuis 0), ou sans groupe. */
+const LEAF_DEPTH = 2
+const leafGroups = (groups: { code: string; parent: string | null }[]) => new Set(groupTree(groups).filter((g) => g.depth === LEAF_DEPTH).map((g) => g.code))
 const KIND_LABEL = { product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste', asset: 'médias' } as const
 
 function useRefresh() {
@@ -459,7 +462,8 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     labels: { ...type.data!.labels, [locale]: label },
     ...(type.data!.kind === 'product' ? { variantType } : {}),
     groups: groups.map((g) => ({ ...withLabel(g), parent: g.parent })),
-    attributes: list.map((c) => ({ code: c, group: groups.some((g) => g.code === groupOf[c]) ? groupOf[c]! : null })),
+    // Un attribut dont le groupe n'est plus au niveau 3 (groupe supprimé ou déplacé) repart sans groupe.
+    attributes: list.map((c) => ({ code: c, group: groupOf[c] && leafGroups(groups).has(groupOf[c]!) ? groupOf[c]! : null })),
     linkTypes: linkTypes.map((l) => ({ ...withLabel(l), target: l.target, targetType: l.target === 'product' ? l.targetType : null, maxItems: l.maxItems })),
     completeness: completeness.map((c) => ({
       ...withLabel(c), attributes: c.attributes.filter((a) => list.includes(a)),
@@ -488,7 +492,9 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   }), [list, byCode, locale])
   const tree = groupTree(groups)
   const groupName = (code: string) => { const g = groups.find((x) => x.code === code); return g?.label || code }
-  const groupData = tree.map((g) => ({ value: g.code, label: g.path.map(groupName).join(' › ') }))
+  const groupData = tree.filter((g) => g.depth === LEAF_DEPTH).map((g) => ({ value: g.code, label: g.path.map(groupName).join(' › ') }))
+  const leaves = new Set(groupData.map((g) => g.value))
+  const ungrouped = list.filter((c) => groupOf[c] && !leaves.has(groupOf[c]!))
   // Parents possibles : ni le groupe, ni ses descendants, et l'enfant doit rester à 3 niveaux au plus.
   const heightOf = (code: string): number => 1 + Math.max(0, ...groups.filter((x) => x.parent === code).map((x) => heightOf(x.code)))
   const parentsFor = (code: string) => tree
@@ -570,7 +576,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
                           <Table.Td><Text size="xs" ff="monospace" c="dimmed">{c}</Text></Table.Td>
                           <Table.Td>{a && <Text size="xs">{typeName(a.dataType)}{a.localizable ? ', traduit' : ''}</Text>}</Table.Td>
                           <Table.Td w={170}>
-                            {groups.length > 0 && <Select size="xs" data={groupData} value={groupOf[c] ?? null} clearable placeholder="Sans groupe"
+                            {groupData.length > 0 && <Select size="xs" data={groupData} value={groupOf[c] ?? null} clearable placeholder="Sans groupe"
                               aria-label={`Groupe de ${c}`} onChange={(g) => setGroupOf({ ...groupOf, [c]: g })} />}
                           </Table.Td>
                           <Table.Td w={110}>
@@ -592,11 +598,13 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
                 </Group>
               )}
               {removed.length > 0 && <Text size="sm" c="orange">{removed.length} attribut(s) retiré(s) : leurs valeurs seront effacées à l'enregistrement.</Text>}
+              {ungrouped.length > 0 && <Text size="sm" c="orange">{ungrouped.length} attribut(s) ({ungrouped.slice(0, 5).join(', ')}{ungrouped.length > 5 ? '…' : ''}) dans un groupe qui n'est plus au niveau 3 : ils seront sans groupe à l'enregistrement.</Text>}
+              {groups.length > 0 && !groupData.length && <Text size="sm" c="dimmed">Les attributs se rangent dans les groupes de niveau 3 (par exemple onglet › section › bloc) : créez-en dans l'onglet Groupes.</Text>}
             </Stack>
           </Tabs.Panel>
           <Tabs.Panel value="groups" pt="md">
             <Stack gap="xs">
-              <Text size="sm" c="dimmed">Sections de la fiche, sur 3 niveaux au plus. Un groupe supprimé fait remonter ses sous-groupes ; ses attributs restent sans groupe.</Text>
+              <Text size="sm" c="dimmed">Sections de la fiche, sur 3 niveaux (par exemple onglet › section › bloc). Comme dans l'ancien PIM, les attributs se rangent dans les groupes de niveau 3. Un groupe supprimé fait remonter ses sous-groupes ; les attributs qui ne sont plus au niveau 3 repartent sans groupe.</Text>
               {tree.map((g) => {
                 const i = groups.findIndex((x) => x.code === g.code)
                 return (

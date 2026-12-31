@@ -68,7 +68,7 @@ async function ready(code: string) {
 
 test('types de média : des attributs et des groupes, rien d’autre', async () => {
   const created = await call({ method: 'POST', url: '/document-types', body: {
-    code: 'visuel', kind: 'asset', labels: { fr_FR: 'Visuel' }, groups: [{ code: 'droits' }],
+    code: 'visuel', kind: 'asset', labels: { fr_FR: 'Visuel' }, groups: [{ code: 'infos' }, { code: 'legal', parent: 'infos' }, { code: 'droits', parent: 'legal' }],
     attributes: [{ code: 'credit', group: 'droits' }, 'alt', 'usage']
   } })
   assert.equal(created.status, 201, JSON.stringify(created.body))
