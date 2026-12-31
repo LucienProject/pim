@@ -269,21 +269,38 @@ test('groupes : sections ordonnées du type ; un code seul garde son groupe', as
 
 test('complétudes : taux par langue avec la langue de repli, et filtre de recherche', async () => {
   const type = await M.patchDocumentType(t, 'shoes', { completeness: [{ code: 'web', labels: { fr_FR: 'Web' }, attributes: ['name', 'color'] }] })
-  assert.deepEqual(type.completeness, [{ code: 'web', labels: { fr_FR: 'Web' }, attributes: ['name', 'color'] }])
+  assert.deepEqual(type.completeness, [{ code: 'web', labels: { fr_FR: 'Web' }, attributes: ['name', 'color'], links: [] }])
   await assert.rejects(M.patchDocumentType(t, 'shoes', { completeness: [{ code: 'web', attributes: ['banner'] }] }), /absent du type/)
   await product('C1', { values: { color: 'red' }, translations: { fr_FR: { name: 'Botte' } } })
   await product('C2', { values: {}, translations: { fr_FR: { name: 'Sandale' } } })
   const c1 = (await getProduct(t, 'C1')).completeness.web!
-  assert.deepEqual(c1.fr_FR, { percent: 100, missing: [] })
-  assert.deepEqual(c1.fr_BE, { percent: 100, missing: [] }, 'fr_BE reprend le nom de fr_FR')
-  assert.deepEqual(c1.en_US, { percent: 50, missing: ['name'] })
-  assert.deepEqual((await getProduct(t, 'C2')).completeness.web!.fr_FR, { percent: 50, missing: ['color'] })
+  assert.deepEqual(c1.fr_FR, { percent: 100, missing: [], missingLinks: [] })
+  assert.deepEqual(c1.fr_BE, { percent: 100, missing: [], missingLinks: [] }, 'fr_BE reprend le nom de fr_FR')
+  assert.deepEqual(c1.en_US, { percent: 50, missing: ['name'], missingLinks: [] })
+  assert.deepEqual((await getProduct(t, 'C2')).completeness.web!.fr_FR, { percent: 50, missing: ['color'], missingLinks: [] })
   const complete = await search({ completeness: 'web', type: 'shoes', locale: 'fr_FR', min: 100 })
   const all = await search({ type: 'shoes' } as never)
   assert.ok(complete >= 1 && complete < all, `${complete} complets sur ${all}`)
   assert.equal(await search({ all: [{ completeness: 'web', type: 'shoes', locale: 'fr_FR', min: 100 }, { attr: 'color', op: 'eq', value: 'red' }] } as never) >= 1, true)
   // Retirer un attribut de la complétude change le taux de tous les produits du type.
   await M.patchDocumentType(t, 'shoes', { completeness: [{ code: 'web', attributes: ['name'] }] })
-  assert.deepEqual((await getProduct(t, 'C2')).completeness.web!.fr_FR, { percent: 100, missing: [] })
+  assert.deepEqual((await getProduct(t, 'C2')).completeness.web!.fr_FR, { percent: 100, missing: [], missingLinks: [] })
   assert.equal(await search({ completeness: 'web', type: 'shoes', locale: 'fr_FR', max: 99 }), await search({ completeness: 'web', type: 'shoes', locale: 'fr_FR', max: 0 }))
+})
+
+test('groupes imbriqués : trois niveaux au plus sous le type, sans boucle', async () => {
+  const type = await M.patchDocumentType(t, 'shoes', {
+    groups: [{ code: 'textes', parent: 'marketing' }, { code: 'marketing' }, { code: 'courts', parent: 'textes' }],
+    attributes: [{ code: 'name', group: 'courts' }, 'color', 'weight', 'sole', 'height', 'season', 'tags', 'launch']
+  })
+  assert.deepEqual(type.groups.map((g) => [g.code, g.parent]), [['textes', 'marketing'], ['marketing', null], ['courts', 'textes']])
+  assert.equal(type.attributes.find((a) => a.code === 'name')!.group, 'courts', 'un attribut peut aller dans un sous-groupe')
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing' }, { code: 'textes', parent: 'marketing' },
+    { code: 'courts', parent: 'textes' }, { code: 'trop', parent: 'courts' }] }), /3 niveaux au plus/)
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'a', parent: 'b' }, { code: 'b', parent: 'a' }] }), /boucle/)
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { groups: [{ code: 'a', parent: 'inconnu' }] }), /absent de la liste/)
+  // Déplacer un sous-groupe à la racine ; supprimer un groupe laisse ses attributs sans groupe.
+  const moved = await M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing' }, { code: 'courts' }] })
+  assert.deepEqual(moved.groups.map((g) => [g.code, g.parent]), [['marketing', null], ['courts', null]])
+  assert.equal(moved.attributes.find((a) => a.code === 'name')!.group, 'courts')
 })

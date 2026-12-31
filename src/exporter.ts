@@ -280,9 +280,20 @@ async function writeZip(
       .filter((a) => !selection.attributes || selection.attributes.has(a.id))
     add(`produits_${model.types.get(id)!.code}.${format}`, () => productFile(c, runId, id, model, attributes, selection.locales, format))
   }
+  add('medias.csv', () => mediaFile(c, runId))
   if (previous !== undefined) add('differentiel.csv', () => deltaFile(c, runId, previous))
   zip.end()
   await pipeline(output, createWriteStream(path))
+}
+
+/** Médias liés aux produits exportés : leur description (les fichiers se téléchargent par l'API). */
+async function* mediaFile(c: pg.ClientBase, runId: number): AsyncGenerator<string> {
+  yield BOM + csvLine(['code', 'name', 'file_name', 'mime_type', 'size', 'checksum', 'width', 'height'])
+  const { rows } = await c.query(
+    `SELECT DISTINCT a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height
+     FROM export_product ep JOIN product_link pl ON pl.product_id = ep.product_id JOIN asset a ON a.id = pl.target_asset_id
+     WHERE ep.run_id = $1 ORDER BY a.code`, [runId])
+  for (const a of rows) yield csvLine([a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height])
 }
 
 async function* treeFile(c: pg.ClientBase, runId: number, model: Model): AsyncGenerator<string> {
@@ -324,9 +335,11 @@ async function* productFile(
   const translated = attributes.filter((a) => a.localizable)
   const byId = new Map(attributes.map((a) => [String(a.id), a]))
   const needed = [...new Set([NO_LOCALE, ...locales.flatMap((l) => [l.id, l.fallback_id ?? l.id])])]
+  const linkTypes = model.typeLinks.get(typeId) ?? []
 
   if (format === 'csv') {
-    yield BOM + csvLine(['code', 'category', ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`))])
+    yield BOM + csvLine(['code', 'category', ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`)),
+      ...linkTypes.map((l) => `link[${l.code}]`)])
   }
   let pending = readBatch(c, runId, typeId, 0, needed)
   for (;;) {
@@ -341,7 +354,8 @@ async function* productFile(
       const own = values.get(NO_LOCALE) ?? {}
       if (format === 'csv') {
         chunk += csvLine([r.code, categoryPath(model, r.category_id), ...plain.map((a) => own[a.id]),
-          ...translated.flatMap((a) => locales.map((l) => localized(model, values, a.id, l.id)))])
+          ...translated.flatMap((a) => locales.map((l) => localized(model, values, a.id, l.id))),
+          ...linkTypes.map((l) => r.links[l.code])])
       } else {
         const out: Record<string, Value> = {}
         for (const key in own) { const a = byId.get(key); if (a) out[a.code] = own[key]! }
@@ -352,7 +366,7 @@ async function* productFile(
           for (const key in merged) { const a = byId.get(key); if (a) t[a.code] = merged[key]! }
           if (Object.keys(t).length) translations[l.code] = t
         }
-        chunk += JSON.stringify({ code: r.code, category: categoryPath(model, r.category_id), values: out, translations }) + '\n'
+        chunk += JSON.stringify({ code: r.code, category: categoryPath(model, r.category_id), values: out, translations, links: r.links }) + '\n'
       }
       if (chunk.length > 1 << 20) { yield chunk; chunk = '' }
     }
@@ -360,14 +374,21 @@ async function* productFile(
   }
 }
 
-type ProductRow = { product_id: number; code: string; category_id: number | null; values: Map<number, Record<string, Value>> }
+type ProductRow = { product_id: number; code: string; category_id: number | null; values: Map<number, Record<string, Value>>; links: Record<string, string[]> }
 
 async function readBatch(c: pg.ClientBase, runId: number, typeId: number, after: number, locales: number[]): Promise<ProductRow[]> {
   const products = (await c.query<{ product_id: number; code: string; category_id: number | null }>(
     `SELECT product_id, code, category_id FROM export_product
      WHERE run_id = $1 AND document_type_id = $2 AND product_id > $3 ORDER BY product_id LIMIT ${BATCH}`,
-    [runId, typeId, after])).rows.map((r): ProductRow => ({ ...r, values: new Map() }))
+    [runId, typeId, after])).rows.map((r): ProductRow => ({ ...r, values: new Map(), links: {} }))
   if (!products.length) return products
+  // Liens de la photo : codes des produits ou des médias liés, par type de lien, dans l'ordre.
+  const byProduct = new Map(products.map((p) => [Number(p.product_id), p]))
+  const { rows: links } = await c.query<{ product_id: number; type: string; code: string }>(
+    `SELECT pl.product_id, lt.code AS type, coalesce(p.code, a.code) AS code FROM product_link pl
+     JOIN link_type lt ON lt.id = pl.link_type_id LEFT JOIN product p ON p.id = pl.target_product_id LEFT JOIN asset a ON a.id = pl.target_asset_id
+     WHERE pl.product_id = ANY($1::bigint[]) ORDER BY pl.product_id, lt.position, pl.position`, [products.map((p) => p.product_id)])
+  for (const l of links) (byProduct.get(Number(l.product_id))!.links[l.type] ??= []).push(l.code)
   const byId = new Map(products.map((p) => [p.product_id, p]))
   // Une lecture groupée coûte moins d'accès disque qu'une sous-requête par produit.
   const { rows } = await c.query<{ product_id: number; locale_id: number; values: Record<string, Value> }>(

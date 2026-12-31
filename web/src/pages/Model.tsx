@@ -8,7 +8,7 @@ import { IconArrowDown, IconArrowUp, IconSearch, IconX } from '@tabler/icons-rea
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api, unwrap, type Attribute, type Schemas } from '../api/client'
-import { isList, labelOf, useAttributes, useDocumentType, useDocumentTypes, useLocales, useOptions, usePurges } from '../api/model'
+import { groupTree, isList, labelOf, useAttributes, useDocumentType, useDocumentTypes, useLocales, useOptions, usePurges } from '../api/model'
 
 const DATA_TYPES: { value: Attribute['dataType']; label: string }[] = [
   { value: 'text', label: 'Texte' }, { value: 'option', label: 'Liste (choix simple)' }, { value: 'options', label: 'Liste (choix multiple)' }, { value: 'number', label: 'Nombre' },
@@ -340,7 +340,9 @@ function Types({ locale }: { locale: string }) {
 const ROWS = 100
 
 type Draft = { code: string; label: string; labels: Record<string, string> }
-type CompletenessDraft = Draft & { attributes: string[] }
+type GroupDraft = Draft & { parent: string | null }
+type CompletenessDraft = Draft & { attributes: string[]; links: { type: string; minimum: number }[] }
+type LinkTypeDraft = Draft & { target: 'product' | 'asset'; targetType: string | null; maxItems: number | null }
 
 function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string; onDeleted: () => void }) {
   const refresh = useRefresh()
@@ -349,8 +351,10 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   const [label, setLabel] = useState('')
   const [list, setList] = useState<string[]>([])
   const [groupOf, setGroupOf] = useState<Record<string, string | null>>({})
-  const [groups, setGroups] = useState<Draft[]>([])
+  const [groups, setGroups] = useState<GroupDraft[]>([])
   const [completeness, setCompleteness] = useState<CompletenessDraft[]>([])
+  const [linkTypes, setLinkTypes] = useState<LinkTypeDraft[]>([])
+  const { data: allTypes = [] } = useDocumentTypes()
   const [adding, setAdding] = useState<string | null>(null)
   // Brouillon repris de l'API ; les libellés des autres langues sont gardés tels quels.
   const reset = () => {
@@ -358,8 +362,9 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     setLabel(d.labels[locale] ?? '')
     setList(d.attributes.map((a) => a.code))
     setGroupOf(Object.fromEntries(d.attributes.map((a) => [a.code, a.group])))
-    setGroups(d.groups.map((g) => ({ code: g.code, labels: g.labels, label: g.labels[locale] ?? '' })))
-    setCompleteness(d.completeness.map((c) => ({ code: c.code, labels: c.labels, label: c.labels[locale] ?? '', attributes: c.attributes })))
+    setGroups(d.groups.map((g) => ({ code: g.code, labels: g.labels, label: g.labels[locale] ?? '', parent: g.parent })))
+    setCompleteness(d.completeness.map((c) => ({ code: c.code, labels: c.labels, label: c.labels[locale] ?? '', attributes: c.attributes, links: c.links })))
+    setLinkTypes(d.linkTypes.map((l) => ({ code: l.code, labels: l.labels, label: l.labels[locale] ?? '', target: l.target, targetType: l.targetType, maxItems: l.maxItems })))
   }
   useEffect(() => { if (type.data) reset() }, [type.data, locale])
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
@@ -379,17 +384,22 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   const withLabel = (d: Draft) => ({ code: d.code, labels: { ...d.labels, [locale]: d.label } })
   const body = () => ({
     labels: { ...type.data!.labels, [locale]: label },
-    groups: groups.map(withLabel),
+    groups: groups.map((g) => ({ ...withLabel(g), parent: g.parent })),
     attributes: list.map((c) => ({ code: c, group: groups.some((g) => g.code === groupOf[c]) ? groupOf[c]! : null })),
-    completeness: completeness.map((c) => ({ ...withLabel(c), attributes: c.attributes.filter((a) => list.includes(a)) }))
+    linkTypes: linkTypes.map((l) => ({ ...withLabel(l), target: l.target, targetType: l.target === 'product' ? l.targetType : null, maxItems: l.maxItems })),
+    completeness: completeness.map((c) => ({
+      ...withLabel(c), attributes: c.attributes.filter((a) => list.includes(a)),
+      links: c.links.filter((x) => linkTypes.some((l) => l.code === x.type) && x.minimum > 0)
+    }))
   })
   const original = () => {
     const d = type.data!
     return {
       labels: { ...d.labels, [locale]: d.labels[locale] ?? '' },
-      groups: d.groups.map((g) => ({ code: g.code, labels: { ...g.labels, [locale]: g.labels[locale] ?? '' } })),
+      groups: d.groups.map((g) => ({ code: g.code, labels: { ...g.labels, [locale]: g.labels[locale] ?? '' }, parent: g.parent })),
       attributes: d.attributes.map((a) => ({ code: a.code, group: a.group })),
-      completeness: d.completeness.map((c) => ({ code: c.code, labels: { ...c.labels, [locale]: c.labels[locale] ?? '' }, attributes: c.attributes }))
+      linkTypes: d.linkTypes.map((l) => ({ code: l.code, labels: { ...l.labels, [locale]: l.labels[locale] ?? '' }, target: l.target, targetType: l.targetType, maxItems: l.maxItems })),
+      completeness: d.completeness.map((c) => ({ code: c.code, labels: { ...c.labels, [locale]: c.labels[locale] ?? '' }, attributes: c.attributes, links: c.links }))
     }
   }
   const changed = !!type.data && JSON.stringify(body()) !== JSON.stringify(original())
@@ -401,7 +411,19 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     const a = byCode.get(c)
     return { value: c, label: a && labelOf(a, locale) !== c ? `${labelOf(a, locale)} (${c})` : c }
   }), [list, byCode, locale])
-  const groupData = groups.map((g) => ({ value: g.code, label: g.label || g.code }))
+  const tree = groupTree(groups)
+  const groupName = (code: string) => { const g = groups.find((x) => x.code === code); return g?.label || code }
+  const groupData = tree.map((g) => ({ value: g.code, label: g.path.map(groupName).join(' › ') }))
+  // Parents possibles : ni le groupe, ni ses descendants, et l'enfant doit rester à 3 niveaux au plus.
+  const heightOf = (code: string): number => 1 + Math.max(0, ...groups.filter((x) => x.parent === code).map((x) => heightOf(x.code)))
+  const parentsFor = (code: string) => tree
+    .filter((p) => !p.path.includes(code) && p.depth + 1 + heightOf(code) <= 3)
+    .map((p) => ({ value: p.code, label: p.path.map(groupName).join(' › ') }))
+  /** Un groupe supprimé : ses sous-groupes remontent d'un niveau, ses attributs restent sans groupe. */
+  const removeGroup = (code: string) => {
+    const parent = groups.find((g) => g.code === code)?.parent ?? null
+    setGroups(groups.filter((g) => g.code !== code).map((g) => (g.parent === code ? { ...g, parent } : g)))
+  }
 
   const save = useMutation({
     mutationFn: () => unwrap(api.PATCH('/document-types/{code}', { params: { path: { code } }, body: body() })),
@@ -438,6 +460,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           <Tabs.List>
             <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>
             <Tabs.Tab value="groups">Groupes ({groups.length})</Tabs.Tab>
+            <Tabs.Tab value="links">Liens ({linkTypes.length})</Tabs.Tab>
             <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>
           </Tabs.List>
           <Tabs.Panel value="attributes" pt="md">
@@ -487,19 +510,47 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           </Tabs.Panel>
           <Tabs.Panel value="groups" pt="md">
             <Stack gap="xs">
-              <Text size="sm" c="dimmed">Sections de la fiche, dans cet ordre. Un groupe supprimé laisse ses attributs sans groupe.</Text>
-              {groups.map((g, i) => (
-                <Group key={g.code} gap="xs" wrap="nowrap">
+              <Text size="sm" c="dimmed">Sections de la fiche, sur 3 niveaux au plus. Un groupe supprimé fait remonter ses sous-groupes ; ses attributs restent sans groupe.</Text>
+              {tree.map((g) => {
+                const i = groups.findIndex((x) => x.code === g.code)
+                return (
+                <Group key={g.code} gap="xs" wrap="nowrap" pl={g.depth * 24}>
                   <Text size="xs" ff="monospace" w={130}>{g.code}</Text>
                   <TextInput size="xs" style={{ flex: 1 }} value={g.label} placeholder={`Libellé (${locale})`} aria-label={`Libellé du groupe ${g.code}`}
                     onChange={(e) => setGroups(groups.map((x) => (x.code === g.code ? { ...x, label: e.currentTarget.value } : x)))} />
+                  <Select size="xs" w={200} data={parentsFor(g.code)} value={g.parent} clearable placeholder="Sous le type" aria-label={`Parent du groupe ${g.code}`}
+                    onChange={(parent) => setGroups(groups.map((x) => (x.code === g.code ? { ...x, parent } : x)))} />
                   <ActionIcon variant="subtle" color="gray" disabled={i === 0} onClick={() => move(groups, setGroups, i, -1)} aria-label={`Monter le groupe ${g.code}`}><IconArrowUp size={14} /></ActionIcon>
                   <ActionIcon variant="subtle" color="gray" disabled={i === groups.length - 1} onClick={() => move(groups, setGroups, i, 1)} aria-label={`Descendre le groupe ${g.code}`}><IconArrowDown size={14} /></ActionIcon>
-                  <ActionIcon variant="subtle" color="red" onClick={() => setGroups(groups.filter((x) => x.code !== g.code))} aria-label={`Supprimer le groupe ${g.code}`}><IconX size={14} /></ActionIcon>
+                  <ActionIcon variant="subtle" color="red" onClick={() => removeGroup(g.code)} aria-label={`Supprimer le groupe ${g.code}`}><IconX size={14} /></ActionIcon>
+                </Group>
+                )
+              })}
+              <NewItem what="groupe" taken={groups.map((g) => g.code)} locale={locale}
+                onAdd={(d) => setGroups([...groups, { ...d, labels: {}, parent: null }])} />
+            </Stack>
+          </Tabs.Panel>
+          <Tabs.Panel value="links" pt="md">
+            <Stack gap="xs">
+              <Text size="sm" c="dimmed">Liens des fiches de ce type : vers des produits (d'un type, ou de tous) ou vers des médias. Un type de lien supprimé retire ses liens des fiches.</Text>
+              {linkTypes.map((l) => (
+                <Group key={l.code} gap="xs" wrap="nowrap">
+                  <Text size="xs" ff="monospace" w={110}>{l.code}</Text>
+                  <TextInput size="xs" style={{ flex: 1 }} value={l.label} placeholder={`Libellé (${locale})`} aria-label={`Libellé du lien ${l.code}`}
+                    onChange={(e) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, label: e.currentTarget.value } : x)))} />
+                  <Select size="xs" w={120} allowDeselect={false} value={l.target} aria-label={`Cible du lien ${l.code}`}
+                    data={[{ value: 'asset', label: 'Médias' }, { value: 'product', label: 'Produits' }]}
+                    onChange={(v) => v && setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, target: v as 'product' | 'asset' } : x)))} />
+                  <Select size="xs" w={150} clearable placeholder="Tous les types" disabled={l.target !== 'product'} value={l.targetType} aria-label={`Type cible du lien ${l.code}`}
+                    data={allTypes.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t, locale) }))}
+                    onChange={(v) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, targetType: v } : x)))} />
+                  <NumberInput size="xs" w={90} min={1} placeholder="max" value={l.maxItems ?? ''} aria-label={`Maximum de liens ${l.code}`}
+                    onChange={(v) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, maxItems: v === '' ? null : Number(v) } : x)))} />
+                  <ActionIcon variant="subtle" color="red" onClick={() => setLinkTypes(linkTypes.filter((x) => x.code !== l.code))} aria-label={`Supprimer le lien ${l.code}`}><IconX size={14} /></ActionIcon>
                 </Group>
               ))}
-              <NewItem what="groupe" taken={groups.map((g) => g.code)} locale={locale}
-                onAdd={(d) => setGroups([...groups, { ...d, labels: {} }])} />
+              <NewItem what="lien" taken={linkTypes.map((l) => l.code)} locale={locale}
+                onAdd={(d) => setLinkTypes([...linkTypes, { ...d, labels: {}, target: 'asset', targetType: null, maxItems: null }])} />
             </Stack>
           </Tabs.Panel>
           <Tabs.Panel value="completeness" pt="md">
@@ -516,10 +567,22 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
                   <MultiSelect size="xs" searchable limit={100} data={typeOptions} value={c.attributes.filter((a) => list.includes(a))}
                     placeholder="Attributs à remplir" aria-label={`Attributs de la complétude ${c.code}`}
                     onChange={(v) => setCompleteness(completeness.map((x) => (x.code === c.code ? { ...x, attributes: v } : x)))} />
+                  {linkTypes.length > 0 && (
+                    <Group gap="sm" mt="xs">
+                      <Text size="xs" c="dimmed">Liens requis :</Text>
+                      {linkTypes.map((l) => (
+                        <NumberInput key={l.code} size="xs" w={150} min={0} label={l.label || l.code} aria-label={`Minimum de liens ${l.code} pour ${c.code}`}
+                          value={c.links.find((x) => x.type === l.code)?.minimum ?? 0}
+                          onChange={(v) => setCompleteness(completeness.map((x) => x.code !== c.code ? x : {
+                            ...x, links: [...x.links.filter((y) => y.type !== l.code), ...(Number(v) > 0 ? [{ type: l.code, minimum: Number(v) }] : [])]
+                          }))} />
+                      ))}
+                    </Group>
+                  )}
                 </Card>
               ))}
               <NewItem what="complétude" taken={completeness.map((c) => c.code)} locale={locale}
-                onAdd={(d) => setCompleteness([...completeness, { ...d, labels: {}, attributes: [] }])} />
+                onAdd={(d) => setCompleteness([...completeness, { ...d, labels: {}, attributes: [], links: [] }])} />
             </Stack>
           </Tabs.Panel>
         </Tabs>
@@ -537,13 +600,13 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
 }
 
 /** Ajout d'un groupe ou d'une complétude au brouillon (enregistré avec le type). */
-function NewItem({ what, taken, locale, onAdd }: { what: 'groupe' | 'complétude'; taken: string[]; locale: string; onAdd: (d: { code: string; label: string }) => void }) {
+function NewItem({ what, taken, locale, onAdd }: { what: 'groupe' | 'complétude' | 'lien'; taken: string[]; locale: string; onAdd: (d: { code: string; label: string }) => void }) {
   const [code, setCode] = useState('')
   const [label, setLabel] = useState('')
   const valid = /^[A-Za-z][A-Za-z0-9_]{0,99}$/.test(code) && !taken.includes(code)
   return (
     <Group align="flex-end" gap="xs">
-      <TextInput size="xs" label={`${what === 'groupe' ? 'Nouveau groupe' : 'Nouvelle complétude'} (code)`} value={code} onChange={(e) => setCode(e.currentTarget.value)}
+      <TextInput size="xs" label={`${what === 'groupe' ? 'Nouveau groupe' : what === 'lien' ? 'Nouveau type de lien' : 'Nouvelle complétude'} (code)`} value={code} onChange={(e) => setCode(e.currentTarget.value)}
         error={code && !valid ? (taken.includes(code) ? 'déjà pris' : 'lettres, chiffres et _') : undefined} />
       <TextInput size="xs" label={`Libellé (${locale})`} value={label} onChange={(e) => setLabel(e.currentTarget.value)} />
       <Button size="xs" variant="light" disabled={!valid} onClick={() => { onAdd({ code, label }); setCode(''); setLabel('') }}>Ajouter</Button>

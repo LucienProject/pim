@@ -129,7 +129,7 @@ test("cycle de vie d'un produit : création, lecture, modification, suppression"
   assert.equal(created.status, 201)
   assert.deepEqual({ ...created.body, updatedAt: undefined }, {
     code: 'NEUF-1', type: 'shoes', category: 'shoes_1', categoryPath: 'pim/shoes/shoes_1', version: 1, updatedAt: undefined,
-    values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }, completeness: {}
+    values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }, links: {}, completeness: {}
   })
   assert.deepEqual((await call({ url: '/products/NEUF-1' })).body, created.body)
 

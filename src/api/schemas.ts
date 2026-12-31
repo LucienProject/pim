@@ -10,11 +10,14 @@ const values = {
   translations: z.record(z.string(), z.record(z.string(), Value.nullable())).optional()
 }
 
+const links = z.record(z.string(), z.array(z.string()).max(1000))
+  .describe('par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type')
 export const ProductCreate = z.strictObject({
-  code: z.string().min(1).max(255), type: z.string(), category: z.string().nullable().optional(), ...values
+  code: z.string().min(1).max(255), type: z.string(), category: z.string().nullable().optional(), links: links.optional(), ...values
 })
 export const ProductPatch = z.strictObject({
   category: z.string().nullable().optional(),
+  links: links.optional(),
   /** Version lue avant modification : 409 si le produit a changé depuis. */
   version: z.number().int().positive().optional(),
   ...values
@@ -67,8 +70,18 @@ export const Rules = z.strictObject({
 export const Option = z.object({ code: z.string(), labels: Labels })
 export const OptionCreate = z.strictObject({ code: z.string(), labels: Labels.optional(), position: z.number().int().min(1).optional() })
 export const OptionPatch = z.strictObject({ labels: Labels.optional(), position: z.number().int().min(1).optional().describe('rang, 1 = première') })
-const Group = z.strictObject({ code: z.string(), labels: Labels.optional() })
-const CompletenessInput = z.strictObject({ code: z.string(), labels: Labels.optional(), attributes: z.array(z.string()) })
+const Group = z.strictObject({
+  code: z.string(), labels: Labels.optional(), parent: z.string().nullable().optional().describe('groupe englobant, trois niveaux au plus sous le type')
+})
+const CompletenessInput = z.strictObject({
+  code: z.string(), labels: Labels.optional(), attributes: z.array(z.string()),
+  links: z.array(z.strictObject({ type: z.string(), minimum: z.number().int().min(1) })).optional().describe('nombre minimal de liens par type de lien')
+})
+const LinkTypeInput = z.strictObject({
+  code: z.string(), labels: Labels.optional(), target: z.enum(['product', 'asset']).describe('lien vers des produits ou vers des médias'),
+  targetType: z.string().nullable().optional().describe('pour des produits : limité à ce type de produit'),
+  maxItems: z.number().int().min(1).nullable().optional()
+})
 const AttributeEntry = z.union([z.string(), z.strictObject({ code: z.string(), group: z.string().nullable().optional() })])
   .describe('code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe)')
 export const LocaleCreate = z.strictObject({ code: z.string(), fallback: z.string().nullable().optional() })
@@ -82,15 +95,25 @@ export const AttributeCreate = z.strictObject({
 export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional(), rules: Rules.optional() })
 export const DocumentTypeCreate = z.strictObject({
   code: z.string(), kind: kind.optional(), labels: Labels.optional(), groups: z.array(Group).optional(),
-  attributes: z.array(AttributeEntry).max(2000).optional(), completeness: z.array(CompletenessInput).optional()
+  attributes: z.array(AttributeEntry).max(2000).optional(), completeness: z.array(CompletenessInput).optional(),
+  linkTypes: z.array(LinkTypeInput).optional()
 })
 export const DocumentTypePatch = z.strictObject({
   labels: Labels.optional(),
   groups: z.array(Group).optional().describe('liste complète et ordonnée : un groupe absent est supprimé, ses attributs restent sans groupe'),
   attributes: z.array(AttributeEntry).max(2000).optional()
     .describe('liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan'),
-  completeness: z.array(CompletenessInput).optional().describe('liste complète et ordonnée des complétudes du type')
+  completeness: z.array(CompletenessInput).optional().describe('liste complète et ordonnée des complétudes du type'),
+  linkTypes: z.array(LinkTypeInput).optional().describe('liste complète et ordonnée : un type de lien absent est supprimé, ses liens retirés des fiches')
 })
+export const MediaUpload = z.strictObject({
+  name: z.string().min(1).max(255).describe('nom du fichier'), code: z.string().optional().describe('code du média ; tiré du nom par défaut'),
+  title: z.string().max(255).optional().describe('nom affiché')
+})
+export const MediaList = z.strictObject({
+  search: z.string().optional(), after: z.string().regex(/^\d+$/).optional(), limit: z.coerce.number().int().min(1).max(500).optional()
+})
+export const MediaPatch = z.strictObject({ name: z.string().max(255).nullable().optional() })
 
 // ---- Utilisateurs ----
 const role = z.enum(['admin', 'editor', 'reader'])
@@ -147,8 +170,11 @@ const date = z.string().describe('date ISO 8601')
 export const Product = z.object({
   code: z.string(), type: z.string(), category: z.string().nullable(), categoryPath: z.string().nullable(),
   version: z.number().int(), updatedAt: date, values: storedValues, translations: storedTranslations,
-  completeness: z.record(z.string(), z.record(z.string(), z.object({ percent: z.number().int(), missing: z.array(z.string()) })))
-    .describe('par complétude puis par langue : pourcentage rempli et attributs manquants')
+  links: z.record(z.string(), z.array(z.string())).describe('codes liés, par type de lien'),
+  completeness: z.record(z.string(), z.record(z.string(), z.object({
+    percent: z.number().int(), missing: z.array(z.string()),
+    missingLinks: z.array(z.object({ type: z.string(), have: z.number().int(), need: z.number().int() }))
+  }))).describe('par complétude puis par langue : pourcentage rempli, attributs manquants et liens insuffisants')
 })
 export const SearchResult = z.object({
   total: z.number().int(),
@@ -162,8 +188,11 @@ export const Attribute = z.object({ code: z.string(), dataType, localizable: z.b
 export const AttributeDetail = Attribute.extend({ types: z.array(z.string()) })
 export const DocumentType = z.object({
   code: z.string(), kind, labels: Labels,
-  groups: z.array(z.object({ code: z.string(), labels: Labels })),
-  completeness: z.array(z.object({ code: z.string(), labels: Labels, attributes: z.array(z.string()) })),
+  groups: z.array(z.object({ code: z.string(), labels: Labels, parent: z.string().nullable() })),
+  completeness: z.array(z.object({ code: z.string(), labels: Labels, attributes: z.array(z.string()), links: z.array(z.object({ type: z.string(), minimum: z.number().int() })) })),
+  linkTypes: z.array(z.object({
+    code: z.string(), labels: Labels, target: z.enum(['product', 'asset']), targetType: z.string().nullable(), maxItems: z.number().int().nullable()
+  })),
   attributes: z.array(Attribute.extend({ group: z.string().nullable() }))
 })
 export const Purge = z.object({
@@ -211,4 +240,14 @@ export const Members = z.object({ members: z.array(Member), invitations: z.array
 export const Profile = z.object({ code: z.string(), allCategories: z.boolean(), categories: z.array(z.string()) })
 export const ApiToken = z.object({ name: z.string(), profile: z.string().nullable(), createdAt: date, revokedAt: date.nullable() })
 export const ApiTokenCreated = z.object({ name: z.string(), token: z.string().describe('affiché une seule fois') })
+export const Asset = z.object({
+  code: z.string(), name: z.string().nullable(), fileName: z.string(), mimeType: z.string(), size: z.number().int(), checksum: z.string().describe('SHA-256'),
+  width: z.number().int().nullable(), height: z.number().int().nullable(),
+  status: z.enum(['processing', 'ready', 'failed']).describe('processing : vignettes en cours de fabrication'), error: z.string().nullable(),
+  createdAt: date, file: z.string(), thumbnail: z.string().nullable()
+})
+export const AssetDetail = Asset.extend({
+  usedBy: z.object({ total: z.number().int(), products: z.array(z.object({ product: z.string(), link: z.string() })) })
+})
+export const AssetPage = z.object({ items: z.array(Asset), next: z.string().nullable() })
 export const ApiError = z.object({ error: z.object({ status: z.number().int(), message: z.string() }) })

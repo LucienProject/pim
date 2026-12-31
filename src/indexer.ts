@@ -7,7 +7,7 @@ import { ancestors, completenessOf, loadModel, localized, NO_LOCALE, type Model,
 type Row = { id: number; document_type_id: number; version: number; category_id: number | null; locale_id: number | null; values: Record<string, Value> | null }
 type Doc = { product_id: number; type_id: number; version: number; category: number[]; f: Record<string, string | string[]> }
 
-export function toDocument(model: Model, p: Row, values: Map<number, Record<string, Value>>): Doc {
+export function toDocument(model: Model, p: Row, values: Map<number, Record<string, Value>>, links?: Map<number, number>): Doc {
   const f: Record<string, string | string[]> = {}
   for (const [key, v] of Object.entries(values.get(NO_LOCALE) ?? {})) {
     const a = model.attributes.get(Number(key))
@@ -26,7 +26,7 @@ export function toDocument(model: Model, p: Row, values: Map<number, Record<stri
     }
   }
   // Taux de complétude par langue, pour filtrer (« web à 100 % en fr_FR »).
-  const ratios = completenessOf(model, p.document_type_id, values)
+  const ratios = completenessOf(model, p.document_type_id, values, links)
   for (const c of model.completeness.get(p.document_type_id) ?? []) {
     for (const [locale, { ratio }] of Object.entries(ratios[c.code]!)) {
       f[completenessKey(c.id, model.byCode.locales.get(locale)!.id)] = sortableNumber(Math.round(ratio * 100))
@@ -41,10 +41,17 @@ async function documents(c: pg.ClientBase, model: Model, ids: number[]): Promise
     `SELECT p.id, p.document_type_id, p.version, p.category_id, v.locale_id, v.values
      FROM product p LEFT JOIN product_values v ON v.product_id = p.id
      WHERE p.id = ANY($1::bigint[]) ORDER BY p.id`, [ids])
+  // Nombre de liens par type, seulement si une complétude en exige.
+  const counts = new Map<number, Map<number, number>>()
+  if ([...model.completeness.values()].some((list) => list.some((x) => x.links.length))) {
+    const { rows: links } = await c.query<{ product_id: number; link_type_id: number; n: number }>(
+      'SELECT product_id, link_type_id, count(*)::int AS n FROM product_link WHERE product_id = ANY($1::bigint[]) GROUP BY 1, 2', [ids])
+    for (const l of links) (counts.get(Number(l.product_id)) ?? counts.set(Number(l.product_id), new Map()).get(Number(l.product_id))!).set(l.link_type_id, l.n)
+  }
   const docs: Doc[] = []
   let current: Row | undefined
   let values = new Map<number, Record<string, Value>>()
-  const flush = () => { if (current) docs.push(toDocument(model, current, values)) }
+  const flush = () => { if (current) docs.push(toDocument(model, current, values, counts.get(Number(current.id)))) }
   for (const r of rows) {
     if (r.id !== current?.id) { flush(); current = r; values = new Map() }
     if (r.locale_id !== null) values.set(r.locale_id, r.values!)

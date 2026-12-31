@@ -9,6 +9,7 @@ import { CategoriesController } from './categories.controller.ts'
 import { ErrorFilter } from './errors.filter.ts'
 import { ExportsController } from './exports.controller.ts'
 import { ImportsController, UPLOAD_TYPES } from './imports.controller.ts'
+import { MEDIA_TYPES, MediaController } from './media.controller.ts'
 import type { Pim } from './context.ts'
 import { Jobs } from './jobs.ts'
 import { ModelController } from './model.controller.ts'
@@ -16,7 +17,7 @@ import { ProductsController } from './products.controller.ts'
 import { UsersController } from './users.controller.ts'
 
 @Module({
-  controllers: [AuthController, UsersController, ModelController, ProductsController, CategoriesController, ExportsController, ImportsController],
+  controllers: [AuthController, UsersController, ModelController, ProductsController, CategoriesController, ExportsController, ImportsController, MediaController],
   providers: [Jobs, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
 })
 class AppModule {}
@@ -42,6 +43,10 @@ export async function createApp(): Promise<NestFastifyApplication> {
   })
   // Fichiers d'import : reçus en flux et écrits sur disque, jamais chargés en mémoire. 2 Go au plus.
   app.getHttpAdapter().getInstance().addContentTypeParser(UPLOAD_TYPES, { bodyLimit: 2 * 1024 ** 3 }, (_req, payload, done) => done(null, payload))
+  // Médias : images, vidéos, PDF… reçus de même, en flux.
+  for (const type of MEDIA_TYPES) {
+    app.getHttpAdapter().getInstance().addContentTypeParser(type, { bodyLimit: 2 * 1024 ** 3 }, (_req, payload, done) => done(null, payload))
+  }
   await app.init()
   return app
 }

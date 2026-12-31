@@ -284,6 +284,19 @@
               }
             }
           },
+          "links": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "codes liés, par type de lien"
+          },
           "completeness": {
             "type": "object",
             "propertyNames": {
@@ -307,15 +320,42 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "missingLinks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "have": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "need": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "have",
+                        "need"
+                      ]
+                    }
                   }
                 },
                 "required": [
                   "percent",
-                  "missing"
+                  "missing",
+                  "missingLinks"
                 ]
               }
             },
-            "description": "par complétude puis par langue : pourcentage rempli et attributs manquants"
+            "description": "par complétude puis par langue : pourcentage rempli, attributs manquants et liens insuffisants"
           }
         },
         "required": [
@@ -327,6 +367,7 @@
           "updatedAt",
           "values",
           "translations",
+          "links",
           "completeness"
         ]
       },
@@ -346,6 +387,20 @@
               "string",
               "null"
             ]
+          },
+          "links": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "maxItems": 1000,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type"
           },
           "values": {
             "type": "object",
@@ -400,6 +455,20 @@
               "string",
               "null"
             ]
+          },
+          "links": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "maxItems": 1000,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type"
           },
           "version": {
             "type": "integer",
@@ -895,6 +964,13 @@
                     "maxLength": 255
                   },
                   "description": "libellé par code de langue"
+                },
+                "parent": {
+                  "description": "groupe englobant, trois niveaux au plus sous le type",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -957,11 +1033,87 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "links": {
+                  "description": "nombre minimal de liens par type de lien",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "minimum": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "minimum"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
                 "code",
                 "attributes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "linkTypes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "product",
+                    "asset"
+                  ],
+                  "description": "lien vers des produits ou vers des médias"
+                },
+                "targetType": {
+                  "description": "pour des produits : limité à ce type de produit",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maxItems": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "target"
               ],
               "additionalProperties": false
             }
@@ -1005,6 +1157,13 @@
                     "maxLength": 255
                   },
                   "description": "libellé par code de langue"
+                },
+                "parent": {
+                  "description": "groupe englobant, trois niveaux au plus sous le type",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -1069,11 +1228,88 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "links": {
+                  "description": "nombre minimal de liens par type de lien",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "minimum": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "minimum"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
                 "code",
                 "attributes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "linkTypes": {
+            "description": "liste complète et ordonnée : un type de lien absent est supprimé, ses liens retirés des fiches",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "product",
+                    "asset"
+                  ],
+                  "description": "lien vers des produits ou vers des médias"
+                },
+                "targetType": {
+                  "description": "pour des produits : limité à ce type de produit",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maxItems": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "target"
               ],
               "additionalProperties": false
             }
@@ -1180,11 +1416,18 @@
                     "maxLength": 255
                   },
                   "description": "libellé par code de langue"
+                },
+                "parent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "code",
-                "labels"
+                "labels",
+                "parent"
               ]
             }
           },
@@ -1212,12 +1455,87 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "links": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "minimum": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "minimum"
+                    ]
+                  }
                 }
               },
               "required": [
                 "code",
                 "labels",
-                "attributes"
+                "attributes",
+                "links"
+              ]
+            }
+          },
+          "linkTypes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "product",
+                    "asset"
+                  ]
+                },
+                "targetType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maxItems": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "labels",
+                "target",
+                "targetType",
+                "maxItems"
               ]
             }
           },
@@ -1310,7 +1628,254 @@
           "labels",
           "groups",
           "completeness",
+          "linkTypes",
           "attributes"
+        ]
+      },
+      "Asset": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "checksum": {
+            "type": "string",
+            "description": "SHA-256"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "ready",
+              "failed"
+            ],
+            "description": "processing : vignettes en cours de fabrication"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "date ISO 8601"
+          },
+          "file": {
+            "type": "string"
+          },
+          "thumbnail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "fileName",
+          "mimeType",
+          "size",
+          "checksum",
+          "width",
+          "height",
+          "status",
+          "error",
+          "createdAt",
+          "file",
+          "thumbnail"
+        ]
+      },
+      "AssetDetail": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "checksum": {
+            "type": "string",
+            "description": "SHA-256"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "ready",
+              "failed"
+            ],
+            "description": "processing : vignettes en cours de fabrication"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "date ISO 8601"
+          },
+          "file": {
+            "type": "string"
+          },
+          "thumbnail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usedBy": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "products": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "product": {
+                      "type": "string"
+                    },
+                    "link": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "product",
+                    "link"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "total",
+              "products"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "fileName",
+          "mimeType",
+          "size",
+          "checksum",
+          "width",
+          "height",
+          "status",
+          "error",
+          "createdAt",
+          "file",
+          "thumbnail",
+          "usedBy"
+        ]
+      },
+      "AssetPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
         ]
       },
       "Rules": {
@@ -2823,6 +3388,23 @@
         "items": {
           "$ref": "#/components/schemas/Category"
         }
+      },
+      "patchMediaBy_codeBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "getExports200": {
         "type": "array",
@@ -6219,6 +6801,492 @@
         }
       }
     },
+    "/media": {
+      "post": {
+        "summary": "Ajouter un fichier à la médiathèque",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "postMedia",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "nom du fichier"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "code du média ; tiré du nom par défaut",
+              "type": "string"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "nom affiché",
+              "type": "string",
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/*": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/pdf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Médias, du plus récent au plus ancien",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "getMedia",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media/{code}": {
+      "get": {
+        "summary": "Lire un média et ses produits",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "getMediaBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Renommer un média",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "patchMediaBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/patchMediaBy_codeBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Supprimer un média (retiré des fiches)",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "deleteMediaBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media/{code}/file": {
+      "get": {
+        "summary": "Télécharger le fichier",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "getMediaBy_codeFile",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fichier",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media/{code}/thumbnail/{size}": {
+      "get": {
+        "summary": "Vignette WebP",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "getMediaBy_codeThumbnailBy_size",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "path",
+            "required": true,
+            "description": "small (200 px) ou medium (800 px)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fichier",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/channels/{channel}/exports": {
       "post": {
         "summary": "Lancer l'export d'un canal",
@@ -6524,6 +7592,18 @@
               }
             },
             "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/*": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/pdf": {
               "schema": {
                 "type": "string",
                 "format": "binary"

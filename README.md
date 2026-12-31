@@ -245,16 +245,44 @@ Comme dans l'ancien PIM : listes de valeurs, groupes d'attributs, règles de val
 - **Règles de validation** : longueur maximale d'un texte ; minimum, maximum et décimales d'un nombre ;
   bornes d'une date. Vérifiées par l'API et l'import ; une nouvelle règle vaut pour les écritures
   suivantes, sans revérifier les valeurs déjà saisies.
-- **Groupes** : sections nommées et ordonnées de chaque type. Un attribut appartient à un groupe de son
-  type, ou à aucun ; la fiche s'affiche par groupe. Supprimer un groupe laisse ses attributs sans groupe.
-- **Complétudes** : pour un type, des listes nommées d'attributs à remplir (« web », « print »…). Chaque
-  produit reçoit un taux par complétude et par langue (une valeur traduite compte avec sa langue de
-  repli), rendu avec les attributs manquants (`GET /products/:code`), indexé, et filtrable :
+- **Groupes** : sections nommées et ordonnées de chaque type, imbriquées sur trois niveaux au plus sous
+  le type, comme dans l'ancien PIM (migration 0008). Un attribut appartient à un groupe de son type, à
+  n'importe quel niveau, ou à aucun ; la fiche s'affiche par groupes et sous-groupes. Supprimer un groupe
+  laisse ses attributs sans groupe ; dans l'écran Modèle, ses sous-groupes remontent d'un niveau.
+- **Complétudes** : pour un type, des listes nommées d'attributs à remplir (« web », « print »…), et un
+  nombre minimal de liens par type de lien (« 2 visuels »). Chaque attribut et chaque exigence de liens
+  compte pour un élément. Chaque produit reçoit un taux par complétude et par langue (une valeur traduite
+  compte avec sa langue de repli), rendu avec ce qui manque (`GET /products/:code`), indexé, et filtrable :
   `{ "completeness": "web", "type": "shoes", "locale": "fr_FR", "min": 100 }`. Modifier une complétude,
   retirer l'un de ses attributs ou ajouter une langue réindexe les produits du type.
 
 Les attributs `option` existants acceptaient du texte libre : la migration fait de leurs valeurs
 actuelles leur liste (12 s sur le client de 500 000 produits : 17 900 valeurs pour 1 472 attributs).
+
+## Médias et liens
+
+Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](db/migrations/0009_links_media.sql),
+[src/media.ts](src/media.ts)).
+
+- **Médiathèque** (`/v1/media`) : un fichier envoyé tel quel (corps brut, `?name=`), rangé sur disque
+  (`media/<client>/<code>/`, `PIM_MEDIA`). Sont gardés : nom affiché, nom du fichier, type réel (lu
+  dans les premiers octets, pas dans ce que déclare l'envoi), taille, empreinte SHA-256, dimensions. Le
+  code est tiré du nom du fichier (`Visuel Été.png` → `visuel-ete`).
+- **Vignettes** : le worker (tâche `media`) en fait deux, en WebP (200 et 800 px, proportions gardées) ;
+  le média reste `processing` jusque-là, et passe `failed` si l'image est illisible.
+- **Fichier servi sans risque** : `nosniff` et une politique de sécurité qui neutralise un SVG piégé.
+- **Droits** : tout utilisateur consulte, administrateurs et éditeurs ajoutent et renomment, seuls les
+  administrateurs suppriment. Supprimer un média le retire des fiches qui le liaient.
+- **Types de lien**, définis par type de document : vers des médias, ou vers des produits (d'un type
+  donné, ou de tous), avec un nombre maximal facultatif. Supprimer un type de lien retire ses liens des
+  fiches ; sa cible ne change plus une fois des liens posés.
+- **Liens sur les fiches** (`links` de `GET/POST/PATCH /products`) : par type de lien, la liste ordonnée
+  des codes liés ; une liste remplace celle du type, les autres ne changent pas. Cibles vérifiées
+  (existence, type, nombre, pas de doublon, pas de lien vers soi-même ; un produit hors des branches du
+  profil est introuvable). Un changement de liens est une modification du produit : nouvelle version,
+  historique, réindexation. Supprimer un produit ou un média retire les liens qui y menaient, de même.
+- **Export** : les liens de chaque produit (champ `links` en JSONL, colonnes `link[<type>]` en CSV), et
+  `medias.csv`, la description des médias liés ; les fichiers eux-mêmes se téléchargent par l'API.
 
 ## Worker
 
@@ -355,21 +383,23 @@ npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et clie
 | Arborescence | Arbre, fiche du nœud (libellé, parent, position, type, actif, attributs), création, suppression, lien vers ses produits |
 | Imports | Dépôt CSV/XLSX, correspondance colonne par colonne avec exemples, options, vérification puis import, compteurs et erreurs, rapport complet |
 | Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
+| Médias | Dépôt de fichiers, grille de vignettes, recherche, fiche du média (aperçu, nom, métadonnées, produits liés, suppression) |
 | Utilisateurs | Membres (rôle, profil, retrait), invitations (lien à copier, annulation), profils d'accès (branches), jetons d'API (créés une fois, révoqués) |
-| Modèle | Attributs (recherche, création, libellés par langue, filtrable, règles, valeurs de liste, suppression), types (libellé, attributs ajoutés, retirés, ordonnés et groupés ; groupes ; complétudes), langues (repli, ajout, suppression), effacements en cours |
+| Modèle | Attributs (recherche, création, libellés par langue, filtrable, règles, valeurs de liste, suppression), types (libellé, attributs ajoutés, retirés, ordonnés et groupés ; arbre des groupes ; types de lien ; complétudes avec liens requis), langues (repli, ajout, suppression), effacements en cours |
 
 Les libellés des attributs et des types remplacent leurs codes dans la fiche, les filtres et l'import.
 
 Le menu suit le rôle : un éditeur ou un lecteur ne voit que les produits et l'arborescence, et la fiche
 d'un lecteur est en lecture seule.
 
-La fiche produit s'affiche par groupe, avec ses taux de complétude dans la langue choisie (et les
-attributs manquants) ; les listes se remplissent par leurs libellés. La recherche filtre aussi sur une
+La fiche produit s'affiche par groupes et sous-groupes, avec ses taux de complétude dans la langue
+choisie (et ce qui manque) ; les listes se remplissent par leurs libellés ; les liens se posent par type,
+avec un choix dans la médiathèque (ou l'envoi de nouveaux fichiers) et un ordre modifiable. La recherche filtre aussi sur une
 complétude et sur une valeur de liste.
 
-Dix parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
+Onze parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
 fiche, conflit de version, arborescence, import complet, export, modèle, inscription, invitation d'un
-lecteur, modèle enrichi). Un test vérifie aussi que `web/openapi.json` correspond
+lecteur, modèle enrichi, médias et liens). Un test vérifie aussi que `web/openapi.json` correspond
 à l'API : modifier l'API sans régénérer les types du front fait échouer `npm test`.
 
 ## Démarrer
@@ -443,9 +473,13 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   début, pas de là où il en était. La file n'a pas encore d'écran de suivi ni de purge des tâches
   terminées.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
-- Modèle enrichi : les groupes n'ont qu'un niveau (l'ancien PIM les imbrique) ; les complétudes ne
-  comptent que des attributs (pas encore de liens ni de médias) ; pas d'import ni d'export des listes de
-  valeurs elles-mêmes ; la fiche charge la liste de chaque attribut affiché (une requête par liste).
+- Modèle enrichi : pas d'import ni d'export des listes de valeurs elles-mêmes ; la fiche charge la liste
+  de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
+  groupes du dernier niveau ; ici, tout niveau est permis.
+- Médias et liens : pas encore d'import des liens (les colonnes `link[…]` d'un export réimporté sont
+  ignorées) ; les médias n'ont ni attributs, ni classement, ni étiquettes, et les nœuds n'ont pas de liens
+  (l'ancien PIM le permet) ; les fichiers sont sur disque, à partager entre l'API et les workers ;
+  supprimer un type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
   libellé), et l'application n'est pas encore servie par l'API en production (seulement en
   développement, par le relais de Vite).

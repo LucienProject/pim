@@ -48,5 +48,5 @@ export class ProductsController {
   }
 
   @Delete(':code') @HttpCode(204)
-  async remove(@Ctx() pim: Pim, @Param('code') code: string) { await deleteProductByCode(pim.tenant, code, pim.access) }
+  async remove(@Ctx() pim: Pim, @Param('code') code: string) { await deleteProductByCode(pim.tenant, code, pim.access, pim.author) }
 }

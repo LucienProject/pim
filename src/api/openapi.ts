@@ -6,7 +6,7 @@ import * as S from './schemas.ts'
 type Method = 'get' | 'post' | 'patch' | 'delete'
 type Body = z.ZodType | 'file'
 /** Réponse : un schéma JSON, null (pas de contenu), ou un fichier. */
-type Response = z.ZodType | null | 'zip' | 'csv'
+type Response = z.ZodType | null | 'zip' | 'csv' | 'binary'
 export type Route = {
   method: Method; path: string; summary: string; tag: string; public?: true
   query?: z.ZodObject; body?: Body; responses: Record<number, Response>
@@ -21,7 +21,8 @@ const P = {
   email: { name: 'email', description: 'email du membre' },
   token: { name: 'token', description: "jeton reçu dans le lien d'invitation" },
   name: { name: 'name', description: 'nom du jeton' },
-  option: { name: 'option', description: 'code de la valeur' }
+  option: { name: 'option', description: 'code de la valeur' },
+  size: { name: 'size', description: 'small (200 px) ou medium (800 px)' }
 }
 
 export const ROUTES: Route[] = [
@@ -84,6 +85,14 @@ export const ROUTES: Route[] = [
   { method: 'patch', path: '/categories/{code}', summary: 'Modifier ou déplacer un nœud', tag: 'Arborescence', body: S.CategoryPatch, responses: { 200: S.Category, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
   { method: 'delete', path: '/categories/{code}', summary: 'Supprimer un nœud vide', tag: 'Arborescence', responses: { 204: null, 403: S.ApiError, 409: S.ApiError } },
 
+  { method: 'post', path: '/media', summary: 'Ajouter un fichier à la médiathèque', tag: 'Médias', query: S.MediaUpload, body: 'file', responses: { 201: S.Asset, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'get', path: '/media', summary: 'Médias, du plus récent au plus ancien', tag: 'Médias', query: S.MediaList, responses: { 200: S.AssetPage } },
+  { method: 'get', path: '/media/{code}', summary: 'Lire un média et ses produits', tag: 'Médias', responses: { 200: S.AssetDetail, 404: S.ApiError } },
+  { method: 'patch', path: '/media/{code}', summary: 'Renommer un média', tag: 'Médias', body: S.MediaPatch, responses: { 200: S.Asset, 403: S.ApiError, 404: S.ApiError } },
+  { method: 'delete', path: '/media/{code}', summary: 'Supprimer un média (retiré des fiches)', tag: 'Médias', responses: { 204: null, 403: S.ApiError, 404: S.ApiError } },
+  { method: 'get', path: '/media/{code}/file', summary: 'Télécharger le fichier', tag: 'Médias', responses: { 200: 'binary', 404: S.ApiError } },
+  { method: 'get', path: '/media/{code}/thumbnail/{size}', summary: 'Vignette WebP', tag: 'Médias', responses: { 200: 'binary', 404: S.ApiError, 409: S.ApiError } },
+
   { method: 'post', path: '/channels/{channel}/exports', summary: "Lancer l'export d'un canal", tag: 'Exports', body: S.ExportStart, responses: { 202: S.Job, 403: S.ApiError, 404: S.ApiError } },
   { method: 'get', path: '/exports', summary: 'Exports récents', tag: 'Exports', responses: { 403: S.ApiError, 200: z.array(S.Export) } },
   { method: 'get', path: '/exports/{id}', summary: "Suivre un export", tag: 'Exports', responses: { 403: S.ApiError, 200: S.Export, 404: S.ApiError } },
@@ -103,7 +112,7 @@ const NAMED: Record<string, z.ZodType> = {
   Search: S.Search, SearchResult: S.SearchResult, Locale: S.Locale, DocumentTypeSummary: S.DocumentTypeSummary,
   Attribute: S.Attribute, AttributeDetail: S.AttributeDetail, AttributeCreate: S.AttributeCreate, AttributePatch: S.AttributePatch,
   LocaleCreate: S.LocaleCreate, LocalePatch: S.LocalePatch, DocumentTypeCreate: S.DocumentTypeCreate, DocumentTypePatch: S.DocumentTypePatch,
-  Purge: S.Purge, DocumentType: S.DocumentType, Rules: S.Rules, Option: S.Option, OptionCreate: S.OptionCreate, OptionPatch: S.OptionPatch, AttributePage: S.AttributePage, Category: S.Category,
+  Purge: S.Purge, DocumentType: S.DocumentType, Asset: S.Asset, AssetDetail: S.AssetDetail, AssetPage: S.AssetPage, Rules: S.Rules, Option: S.Option, OptionCreate: S.OptionCreate, OptionPatch: S.OptionPatch, AttributePage: S.AttributePage, Category: S.Category,
   CategoryCreate: S.CategoryCreate, CategoryPatch: S.CategoryPatch, Channel: S.Channel, Job: S.Job, ExportStart: S.ExportStart,
   Export: S.Export, Import: S.Import, ImportPatch: S.ImportPatch, ImportRun: S.ImportRun, ImportStarted: S.ImportStarted,
   ImportTarget: S.Target, ApiError: S.ApiError, Me: S.Me, Signup: S.Signup, Login: S.Login, Invitation: S.Invitation,
@@ -157,13 +166,14 @@ export function openApiDocument(): object {
       name, in: 'query', required: !(s as z.ZodType).safeParse(undefined).success, schema: inline(s as z.ZodType)
     })) : []
     const body = r.body === undefined ? undefined : r.body === 'file'
-      ? { required: true, content: Object.fromEntries(['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream']
+      ? { required: true, content: Object.fromEntries(['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream', 'image/*', 'application/pdf']
           .map((t) => [t, { schema: { type: 'string', format: 'binary' } }])) }
       : { required: true, content: { 'application/json': { schema: json(r.body) } } }
     const responses: Record<string, object> = Object.fromEntries(Object.entries(responsesOf(r)).map(([status, res]) => [status,
       res === null ? { description: 'Sans contenu' }
       : res === 'zip' ? { description: 'Archive ZIP', content: { 'application/zip': { schema: { type: 'string', format: 'binary' } } } }
       : res === 'csv' ? { description: 'Fichier CSV', content: { 'text/csv': { schema: { type: 'string' } } } }
+      : res === 'binary' ? { description: 'Fichier', content: { '*/*': { schema: { type: 'string', format: 'binary' } } } }
       : { description: DESCRIPTIONS[Number(status)] ?? 'Succès', content: { 'application/json': { schema: json(res) } } }]))
     ;(paths[r.path] ??= {})[r.method] = {
       summary: r.summary, tags: [r.tag], operationId: operationId(r),

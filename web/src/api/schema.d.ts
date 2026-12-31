@@ -618,6 +618,77 @@ export interface paths {
         patch: operations["patchCategoriesBy_code"];
         trace?: never;
     };
+    "/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Médias, du plus récent au plus ancien */
+        get: operations["getMedia"];
+        put?: never;
+        /** Ajouter un fichier à la médiathèque */
+        post: operations["postMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lire un média et ses produits */
+        get: operations["getMediaBy_code"];
+        put?: never;
+        post?: never;
+        /** Supprimer un média (retiré des fiches) */
+        delete: operations["deleteMediaBy_code"];
+        options?: never;
+        head?: never;
+        /** Renommer un média */
+        patch: operations["patchMediaBy_code"];
+        trace?: never;
+    };
+    "/media/{code}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Télécharger le fichier */
+        get: operations["getMediaBy_codeFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/{code}/thumbnail/{size}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Vignette WebP */
+        get: operations["getMediaBy_codeThumbnailBy_size"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/{channel}/exports": {
         parameters: {
             query?: never;
@@ -818,12 +889,21 @@ export interface components {
                     [key: string]: components["schemas"]["Value"];
                 };
             };
-            /** @description par complétude puis par langue : pourcentage rempli et attributs manquants */
+            /** @description codes liés, par type de lien */
+            links: {
+                [key: string]: string[];
+            };
+            /** @description par complétude puis par langue : pourcentage rempli, attributs manquants et liens insuffisants */
             completeness: {
                 [key: string]: {
                     [key: string]: {
                         percent: number;
                         missing: string[];
+                        missingLinks: {
+                            type: string;
+                            have: number;
+                            need: number;
+                        }[];
                     };
                 };
             };
@@ -832,6 +912,10 @@ export interface components {
             code: string;
             type: string;
             category?: string | null;
+            /** @description par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type */
+            links?: {
+                [key: string]: string[];
+            };
             values?: {
                 [key: string]: components["schemas"]["Value"] | null;
             };
@@ -843,6 +927,10 @@ export interface components {
         };
         ProductPatch: {
             category?: string | null;
+            /** @description par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type */
+            links?: {
+                [key: string]: string[];
+            };
             version?: number;
             values?: {
                 [key: string]: components["schemas"]["Value"] | null;
@@ -977,6 +1065,8 @@ export interface components {
                 labels?: {
                     [key: string]: string;
                 };
+                /** @description groupe englobant, trois niveaux au plus sous le type */
+                parent?: string | null;
             }[];
             attributes?: (string | {
                 code: string;
@@ -989,6 +1079,26 @@ export interface components {
                     [key: string]: string;
                 };
                 attributes: string[];
+                /** @description nombre minimal de liens par type de lien */
+                links?: {
+                    type: string;
+                    minimum: number;
+                }[];
+            }[];
+            linkTypes?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+                /**
+                 * @description lien vers des produits ou vers des médias
+                 * @enum {string}
+                 */
+                target: "product" | "asset";
+                /** @description pour des produits : limité à ce type de produit */
+                targetType?: string | null;
+                maxItems?: number | null;
             }[];
         };
         DocumentTypePatch: {
@@ -1003,6 +1113,8 @@ export interface components {
                 labels?: {
                     [key: string]: string;
                 };
+                /** @description groupe englobant, trois niveaux au plus sous le type */
+                parent?: string | null;
             }[];
             /** @description liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan */
             attributes?: (string | {
@@ -1017,6 +1129,27 @@ export interface components {
                     [key: string]: string;
                 };
                 attributes: string[];
+                /** @description nombre minimal de liens par type de lien */
+                links?: {
+                    type: string;
+                    minimum: number;
+                }[];
+            }[];
+            /** @description liste complète et ordonnée : un type de lien absent est supprimé, ses liens retirés des fiches */
+            linkTypes?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+                /**
+                 * @description lien vers des produits ou vers des médias
+                 * @enum {string}
+                 */
+                target: "product" | "asset";
+                /** @description pour des produits : limité à ce type de produit */
+                targetType?: string | null;
+                maxItems?: number | null;
             }[];
         };
         Purge: {
@@ -1045,6 +1178,7 @@ export interface components {
                 labels: {
                     [key: string]: string;
                 };
+                parent: string | null;
             }[];
             completeness: {
                 code: string;
@@ -1053,6 +1187,21 @@ export interface components {
                     [key: string]: string;
                 };
                 attributes: string[];
+                links: {
+                    type: string;
+                    minimum: number;
+                }[];
+            }[];
+            linkTypes: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels: {
+                    [key: string]: string;
+                };
+                /** @enum {string} */
+                target: "product" | "asset";
+                targetType: string | null;
+                maxItems: number | null;
             }[];
             attributes: {
                 code: string;
@@ -1075,6 +1224,59 @@ export interface components {
                 };
                 group: string | null;
             }[];
+        };
+        Asset: {
+            code: string;
+            name: string | null;
+            fileName: string;
+            mimeType: string;
+            size: number;
+            /** @description SHA-256 */
+            checksum: string;
+            width: number | null;
+            height: number | null;
+            /**
+             * @description processing : vignettes en cours de fabrication
+             * @enum {string}
+             */
+            status: "processing" | "ready" | "failed";
+            error: string | null;
+            /** @description date ISO 8601 */
+            createdAt: string;
+            file: string;
+            thumbnail: string | null;
+        };
+        AssetDetail: {
+            code: string;
+            name: string | null;
+            fileName: string;
+            mimeType: string;
+            size: number;
+            /** @description SHA-256 */
+            checksum: string;
+            width: number | null;
+            height: number | null;
+            /**
+             * @description processing : vignettes en cours de fabrication
+             * @enum {string}
+             */
+            status: "processing" | "ready" | "failed";
+            error: string | null;
+            /** @description date ISO 8601 */
+            createdAt: string;
+            file: string;
+            thumbnail: string | null;
+            usedBy: {
+                total: number;
+                products: {
+                    product: string;
+                    link: string;
+                }[];
+            };
+        };
+        AssetPage: {
+            items: components["schemas"]["Asset"][];
+            next: string | null;
         };
         /** @description règles de validation, selon le type de données */
         Rules: {
@@ -1440,6 +1642,9 @@ export interface components {
         getPurges200: components["schemas"]["Purge"][];
         getChannels200: components["schemas"]["Channel"][];
         getCategories200: components["schemas"]["Category"][];
+        patchMediaBy_codeBody: {
+            name?: string | null;
+        };
         getExports200: components["schemas"]["Export"][];
         getImports200: components["schemas"]["Import"][];
     };
@@ -4283,6 +4488,343 @@ export interface operations {
             };
         };
     };
+    getMedia: {
+        parameters: {
+            query?: {
+                search?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetPage"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postMedia: {
+        parameters: {
+            query: {
+                name: string;
+                code?: string;
+                title?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/csv": string;
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                "application/octet-stream": string;
+                "image/*": string;
+                "application/pdf": string;
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMediaBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDetail"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteMediaBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchMediaBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["patchMediaBy_codeBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMediaBy_codeFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fichier */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMediaBy_codeThumbnailBy_size: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+                /** @description small (200 px) ou medium (800 px) */
+                size: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fichier */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     postChannelsBy_channelExports: {
         parameters: {
             query?: never;
@@ -4546,6 +5088,8 @@ export interface operations {
                 "text/csv": string;
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
                 "application/octet-stream": string;
+                "image/*": string;
+                "application/pdf": string;
             };
         };
         responses: {

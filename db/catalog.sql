@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS catalog.mail_outbox (
 -- s'arrête, le bail expire et un autre la reprend, jusqu'à max_attempts tentatives.
 CREATE TABLE IF NOT EXISTS catalog.job (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  kind         text NOT NULL CHECK (kind IN ('export', 'import', 'purge')),
+  kind         text NOT NULL,
   tenant_code  text NOT NULL REFERENCES catalog.tenant (code) ON DELETE CASCADE,
   payload      jsonb NOT NULL DEFAULT '{}',
   -- Deux demandes identiques en attente n'en font qu'une (ex. effacements d'un client).
@@ -122,6 +122,9 @@ CREATE TABLE IF NOT EXISTS catalog.job (
   finished_at  timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS job_dedupe ON catalog.job (dedupe_key) WHERE status = 'queued';
+-- Sortes de tâches : la contrainte est reposée à chaque passage, pour suivre les ajouts.
+ALTER TABLE catalog.job DROP CONSTRAINT IF EXISTS job_kind_check;
+ALTER TABLE catalog.job ADD CONSTRAINT job_kind_check CHECK (kind IN ('export', 'import', 'purge', 'media'));
 CREATE INDEX IF NOT EXISTS job_open ON catalog.job (id) WHERE status IN ('queued', 'running');
 
 -- Rôle de l'application, commun à tout le serveur. Il ne possède rien : il lit l'annuaire, et gère

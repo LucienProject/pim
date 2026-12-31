@@ -9,11 +9,15 @@ export type LocaleView = { code: string; fallback: string | null }
 export type AttributeView = { code: string; dataType: DataType; localizable: boolean; filterable: boolean; labels: Labels; rules: Rules }
 /** Attribut tel que le porte un type : avec son groupe (section de la fiche). */
 export type TypeAttributeView = AttributeView & { group: string | null }
-export type GroupView = { code: string; labels: Labels }
-export type CompletenessView = { code: string; labels: Labels; attributes: string[] }
+/** Groupe d'un type ; parent = groupe englobant (trois niveaux au plus sous le type). */
+export type GroupView = { code: string; labels: Labels; parent: string | null }
+/** Profondeur maximale des groupes sous le type, comme dans l'ancien PIM. */
+export const MAX_GROUP_DEPTH = 3
+export type CompletenessView = { code: string; labels: Labels; attributes: string[]; links: { type: string; minimum: number }[] }
+export type LinkTypeView = { code: string; labels: Labels; target: 'product' | 'asset'; targetType: string | null; maxItems: number | null }
 export type DocumentTypeView = {
   code: string; kind: 'product' | 'category'; labels: Labels
-  groups: GroupView[]; completeness: CompletenessView[]; attributes: TypeAttributeView[]
+  groups: GroupView[]; completeness: CompletenessView[]; linkTypes: LinkTypeView[]; attributes: TypeAttributeView[]
 }
 export type OptionView = { code: string; labels: Labels }
 /** En entrée, les libellés sont facultatifs. */
@@ -53,14 +57,21 @@ async function readType(c: pg.ClientBase, code: string): Promise<DocumentTypeVie
     `SELECT ${ATTRIBUTE}, g.code AS "group" FROM document_type_attribute t
      JOIN attribute a ON a.id = t.attribute_id LEFT JOIN attribute_group g ON g.id = t.group_id
      WHERE t.document_type_id = $1 ORDER BY t.position, a.id`, [d.id])
-  const groups = await c.query<GroupView>('SELECT code, labels FROM attribute_group WHERE document_type_id = $1 ORDER BY position, id', [d.id])
+  const groups = await c.query<GroupView>(
+    `SELECT g.code, g.labels, p.code AS parent FROM attribute_group g LEFT JOIN attribute_group p ON p.id = g.parent_id
+     WHERE g.document_type_id = $1 ORDER BY g.position, g.id`, [d.id])
   const completeness = await c.query<CompletenessView>(
     `SELECT c.code, c.labels, array(
        SELECT a.code FROM completeness_attribute ca JOIN attribute a ON a.id = ca.attribute_id
        JOIN document_type_attribute t ON t.document_type_id = ca.document_type_id AND t.attribute_id = ca.attribute_id
-       WHERE ca.completeness_id = c.id ORDER BY t.position, a.id) AS attributes
+       WHERE ca.completeness_id = c.id ORDER BY t.position, a.id) AS attributes,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('type', lt.code, 'minimum', cl.minimum) ORDER BY lt.position, lt.id)
+                 FROM completeness_link cl JOIN link_type lt ON lt.id = cl.link_type_id WHERE cl.completeness_id = c.id), '[]') AS links
      FROM completeness c WHERE c.document_type_id = $1 ORDER BY c.position, c.id`, [d.id])
-  return { code: d.code, kind: d.kind, labels: d.labels, groups: groups.rows, completeness: completeness.rows, attributes: rows }
+  const linkTypes = await c.query<LinkTypeView>(
+    `SELECT l.code, l.labels, l.target, t.code AS "targetType", l.max_items AS "maxItems"
+     FROM link_type l LEFT JOIN document_type t ON t.id = l.target_type_id WHERE l.document_type_id = $1 ORDER BY l.position, l.id`, [d.id])
+  return { code: d.code, kind: d.kind, labels: d.labels, groups: groups.rows, completeness: completeness.rows, linkTypes: linkTypes.rows, attributes: rows }
 }
 
 /** Attributs du client par pages, dans l'ordre de création. */
@@ -302,22 +313,30 @@ async function moveOption(c: pg.ClientBase, attributeId: number, code: string, p
 
 // ---- Types de document ----
 
+/** Groupe en entrée : dans la liste, un parent doit figurer avant ou après, mais dans la même liste. */
+export type GroupInput = Labelled & { parent?: string | null }
 /** Attribut d'un type : son code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe). */
 export type AttributeEntry = string | { code: string; group?: string | null }
 export type DocumentTypeInput = {
   code: string; kind?: 'product' | 'category'; labels?: Labels
-  groups?: Labelled[]
+  groups?: GroupInput[]
   /** Attributs du type, dans l'ordre de la fiche. */
   attributes?: AttributeEntry[]
-  completeness?: (Labelled & { attributes: string[] })[]
+  completeness?: CompletenessInput[]
+  linkTypes?: LinkTypeInput[]
 }
+/** Complétude en entrée : attributs à remplir, et nombre minimal de liens par type de lien. */
+export type CompletenessInput = Labelled & { attributes: string[]; links?: { type: string; minimum: number }[] }
+export type LinkTypeInput = Labelled & { target: 'product' | 'asset'; targetType?: string | null; maxItems?: number | null }
 /** Chaque liste fournie est complète et ordonnée : ce qui en est absent est retiré. */
 export type DocumentTypePatch = {
   labels?: Labels
-  groups?: Labelled[]
+  groups?: GroupInput[]
   /** Un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan. */
   attributes?: AttributeEntry[]
-  completeness?: (Labelled & { attributes: string[] })[]
+  completeness?: CompletenessInput[]
+  /** Un type de lien absent est supprimé, et ses liens retirés des fiches. */
+  linkTypes?: LinkTypeInput[]
 }
 
 export async function createDocumentType(t: Tenant, input: DocumentTypeInput): Promise<DocumentTypeView> {
@@ -329,6 +348,7 @@ export async function createDocumentType(t: Tenant, input: DocumentTypeInput): P
       [input.code, input.kind ?? 'product', labelsOf(model, input.labels ?? {})])
     const groups = await setGroups(c, model, d!.id, input.groups ?? [])
     await setAttributes(c, d!.id, entriesOf(model, input.attributes ?? []), groups)
+    if (input.linkTypes) await setLinkTypes(c, model, d!.id, input.linkTypes, 'modèle')
     if (input.completeness) await setCompleteness(c, model, d!.id, input.completeness)
     return readType(c, input.code)
   })
@@ -359,6 +379,7 @@ export async function patchDocumentType(t: Tenant, code: string, patch: Document
       await c.query('DELETE FROM document_type_attribute WHERE document_type_id = $1 AND NOT (attribute_id = ANY($2))', [d.id, next])
       await setAttributes(c, d.id, entries, groups)
     }
+    if (patch.linkTypes) await setLinkTypes(c, model, d.id, patch.linkTypes, 'modèle')
     if (patch.completeness) await setCompleteness(c, model, d.id, patch.completeness)
     return readType(c, code)
   })
@@ -452,9 +473,24 @@ async function groupIds(c: pg.ClientBase, typeId: number): Promise<Map<string, n
 }
 
 /** Groupes du type, dans cet ordre ; un groupe absent est supprimé et ses attributs restent, sans groupe. */
-async function setGroups(c: pg.ClientBase, model: Model, typeId: number, groups: Labelled[]): Promise<Map<string, number>> {
+/**
+ * Arbre des groupes du type, donné en entier : l'ordre de la liste fait l'ordre entre frères. Un groupe absent
+ * est supprimé ; ses attributs restent, sans groupe. Parents connus, sans boucle, trois niveaux au plus.
+ */
+async function setGroups(c: pg.ClientBase, model: Model, typeId: number, groups: GroupInput[]): Promise<Map<string, number>> {
   if (new Set(groups.map((g) => g.code)).size !== groups.length) throw new InvalidError('un groupe apparaît deux fois dans la liste')
-  for (const g of groups) if (!CODE.test(g.code)) throw new InvalidError(`code de groupe « ${g.code} » invalide`)
+  const parentOf = new Map(groups.map((g) => [g.code, g.parent ?? null]))
+  for (const g of groups) {
+    if (!CODE.test(g.code)) throw new InvalidError(`code de groupe « ${g.code} » invalide`)
+    if (g.parent && !parentOf.has(g.parent)) throw new InvalidError(`groupe « ${g.code} » : parent « ${g.parent} » absent de la liste`)
+    let depth = 1
+    const seen = new Set([g.code])
+    for (let p = g.parent ?? null; p !== null; p = parentOf.get(p) ?? null) {
+      if (seen.has(p)) throw new InvalidError(`groupes : boucle entre « ${[...seen].join(' », « ')} »`)
+      seen.add(p)
+      if (++depth > MAX_GROUP_DEPTH) throw new InvalidError(`groupe « ${g.code} » : ${MAX_GROUP_DEPTH} niveaux au plus sous le type`)
+    }
+  }
   await c.query('DELETE FROM attribute_group WHERE document_type_id = $1 AND NOT (code = ANY($2))', [typeId, groups.map((g) => g.code)])
   for (const [i, g] of groups.entries()) {
     await c.query(
@@ -462,11 +498,19 @@ async function setGroups(c: pg.ClientBase, model: Model, typeId: number, groups:
        ON CONFLICT (document_type_id, code) DO UPDATE SET labels = excluded.labels, position = excluded.position`,
       [typeId, g.code, labelsOf(model, g.labels ?? {}), i + 1])
   }
+  // Parents posés une fois tous les groupes créés : un parent peut suivre son enfant dans la liste.
+  await c.query(
+    `UPDATE attribute_group g SET parent_id = p.id FROM unnest($2::text[], $3::text[]) u(code, parent)
+     LEFT JOIN attribute_group p ON p.document_type_id = $1 AND p.code = u.parent
+     WHERE g.document_type_id = $1 AND g.code = u.code AND g.parent_id IS DISTINCT FROM p.id`,
+    [typeId, groups.map((g) => g.code), groups.map((g) => g.parent ?? null)])
   return groupIds(c, typeId)
 }
 
 /** Complétudes du type, dans cet ordre, avec leurs attributs (qui doivent appartenir au type). */
-async function setCompleteness(c: pg.ClientBase, model: Model, typeId: number, list: (Labelled & { attributes: string[] })[]) {
+async function setCompleteness(c: pg.ClientBase, model: Model, typeId: number, list: CompletenessInput[]) {
+  const linkTypes = new Map((await c.query<{ code: string; id: number }>('SELECT code, id FROM link_type WHERE document_type_id = $1', [typeId])).rows
+    .map((r) => [r.code, r.id]))
   if (new Set(list.map((x) => x.code)).size !== list.length) throw new InvalidError('une complétude apparaît deux fois dans la liste')
   const { rows: links } = await c.query<{ attribute_id: number }>('SELECT attribute_id FROM document_type_attribute WHERE document_type_id = $1', [typeId])
   const ofType = new Set(links.map((l) => l.attribute_id))
@@ -484,9 +528,61 @@ async function setCompleteness(c: pg.ClientBase, model: Model, typeId: number, l
       [typeId, x.code, labelsOf(model, x.labels ?? {}), i + 1])
     await c.query('DELETE FROM completeness_attribute WHERE completeness_id = $1', [row!.id])
     await c.query('INSERT INTO completeness_attribute SELECT $1, $2, unnest($3::int[]) ON CONFLICT DO NOTHING', [row!.id, typeId, ids])
+    const links = x.links ?? []
+    for (const l of links) {
+      if (!linkTypes.has(l.type)) throw new InvalidError(`complétude « ${x.code} » : type de lien « ${l.type} » absent du type`)
+      if (!Number.isInteger(l.minimum) || l.minimum < 1) throw new InvalidError(`complétude « ${x.code} » : au moins 1 lien « ${l.type} » attendu`)
+    }
+    await c.query('DELETE FROM completeness_link WHERE completeness_id = $1', [row!.id])
+    await c.query('INSERT INTO completeness_link SELECT $1, $2, l, m FROM unnest($3::int[], $4::int[]) u(l, m) ON CONFLICT DO NOTHING',
+      [row!.id, typeId, links.map((l) => linkTypes.get(l.type)), links.map((l) => l.minimum)])
   }
   // Les taux sont dans l'index (filtrables) : les produits du type sont réindexés.
   await c.query('INSERT INTO outbox (product_id) SELECT id FROM product WHERE document_type_id = $1', [typeId])
+}
+
+/**
+ * Types de lien du type, dans cet ordre. Un type de lien supprimé retire ses liens des fiches (nouvelle version,
+ * historique). La cible d'un type de lien qui a déjà des liens ne change plus.
+ */
+async function setLinkTypes(c: pg.ClientBase, model: Model, typeId: number, list: LinkTypeInput[], author: string) {
+  if (new Set(list.map((x) => x.code)).size !== list.length) throw new InvalidError('un type de lien apparaît deux fois dans la liste')
+  const current = model.typeLinks.get(typeId) ?? []
+  const removed = current.filter((l) => !list.some((x) => x.code === l.code))
+  for (const l of removed) {
+    const { rows } = await c.query<{ product_id: number }>('SELECT DISTINCT product_id FROM product_link WHERE link_type_id = $1 ORDER BY 1', [l.id])
+    const products = rows.map((r) => r.product_id)
+    if (products.length) {
+      await c.query('SELECT id FROM product WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [products])
+      const { rows: versions } = await c.query<{ id: number; version: number }>(
+        'UPDATE product SET version = version + 1, updated_at = now() WHERE id = ANY($1::bigint[]) RETURNING id, version', [products])
+      await c.query(`INSERT INTO change_log (product_id, version, author, changes) SELECT * FROM unnest($1::bigint[], $2::int[], $3::text[], $4::jsonb[])`,
+        [versions.map((v) => v.id), versions.map((v) => v.version), versions.map(() => author), versions.map(() => JSON.stringify([{ unlinked: `type de lien « ${l.code} » supprimé` }]))])
+      await c.query('INSERT INTO outbox (product_id) SELECT unnest($1::bigint[])', [products])
+    }
+    await c.query('DELETE FROM link_type WHERE id = $1', [l.id])
+  }
+  for (const [i, x] of list.entries()) {
+    if (!CODE.test(x.code)) throw new InvalidError(`code de type de lien « ${x.code} » invalide`)
+    if (x.target !== 'product' && x.target !== 'asset') throw new InvalidError(`type de lien « ${x.code} » : cible « product » ou « asset » attendue`)
+    let targetType: number | null = null
+    if (x.targetType) {
+      const t = model.byCode.types.get(x.targetType)
+      if (x.target !== 'product' || !t || t.kind !== 'product') throw new InvalidError(`type de lien « ${x.code} » : type de produit cible « ${x.targetType} » inconnu`)
+      targetType = t.id
+    }
+    if (x.maxItems != null && (!Number.isInteger(x.maxItems) || x.maxItems < 1)) throw new InvalidError(`type de lien « ${x.code} » : nombre maximal entier ≥ 1 attendu`)
+    const existing = current.find((l) => l.code === x.code)
+    if (existing && existing.target !== x.target) {
+      const { rows } = await c.query('SELECT 1 FROM product_link WHERE link_type_id = $1 LIMIT 1', [existing.id])
+      if (rows.length) throw new ConflictError(`type de lien « ${x.code} » : des liens existent, sa cible ne change plus`)
+    }
+    await c.query(
+      `INSERT INTO link_type (document_type_id, code, labels, position, target, target_type_id, max_items) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (document_type_id, code) DO UPDATE SET labels = excluded.labels, position = excluded.position, target = excluded.target,
+         target_type_id = excluded.target_type_id, max_items = excluded.max_items`,
+      [typeId, x.code, labelsOf(model, x.labels ?? {}), i + 1, x.target, targetType, x.maxItems ?? null])
+  }
 }
 
 /** Retirer des attributs d'une complétude change le taux de tous les produits du type : ils sont réindexés. */

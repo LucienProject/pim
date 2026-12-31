@@ -6,6 +6,7 @@ import { app, PREFIX, server, withTenant, type Tenant } from './db.ts'
 import { exportFile, runExport } from './exporter.ts'
 import { executeImport } from './import/runs.ts'
 import { hasPendingIndexing, scheduleIndexing } from './indexer.ts'
+import { processAsset } from './media.ts'
 import { runPurges } from './purge.ts'
 import { claim, enqueue, finish, LEASE_SECONDS, listen, renew, workerId, type Job, type JobKind } from './queue.ts'
 import { directoryQuery, openTenant } from './tenants.ts'
@@ -28,6 +29,11 @@ const HANDLERS: Record<JobKind, Handler> = {
     run: (t, p: { id: number }) => executeImport(t, p.id),
     abandon: (t, p: { id: number }, message) => withTenant(t, (c) => c.query(
       `UPDATE import_run SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`, [p.id, message]))
+  },
+  media: {
+    run: (t, p: { code: string }) => processAsset(t, p.code),
+    abandon: (t, p: { code: string }, message) => withTenant(t, (c) => c.query(
+      `UPDATE asset SET status = 'failed', error = $2 WHERE code = $1 AND status = 'processing'`, [p.code, message]))
   },
   purge: {
     run: (t) => runPurges(t),

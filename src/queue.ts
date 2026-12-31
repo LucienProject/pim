@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import { directoryQuery } from './tenants.ts'
 
-export type JobKind = 'export' | 'import' | 'purge'
+export type JobKind = 'export' | 'import' | 'purge' | 'media'
 export type Job = {
   id: number; kind: JobKind; tenant_code: string; payload: Record<string, unknown>
   attempts: number; max_attempts: number; locked_by: string

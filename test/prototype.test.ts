@@ -103,7 +103,7 @@ test('chaque produit sort une seule fois, avec ses valeurs et ses langues de rep
     code: source.code,
     category: categoryPathOf(5, N),
     values: { color: source.values[0]![A.color], price: source.values[0]![A.price] },
-    translations: { fr_FR: { name }, fr_BE: { name } }
+    translations: { fr_FR: { name }, fr_BE: { name } }, links: {}
   })
 })
 

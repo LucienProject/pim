@@ -1,7 +1,7 @@
 import { Alert, AppShell, Burger, Button, Center, Group, Loader, Menu, Modal, NavLink, PasswordInput, Select, Stack, Text } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconBinaryTree, IconChevronDown, IconDownload, IconPackage, IconSchema, IconUpload, IconUsers } from '@tabler/icons-react'
+import { IconBinaryTree, IconChevronDown, IconPhoto, IconDownload, IconPackage, IconSchema, IconUpload, IconUsers } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink as RouterLink, Route, Routes } from 'react-router'
@@ -11,6 +11,7 @@ import { Categories } from './pages/Categories'
 import { Exports } from './pages/Exports'
 import { ImportDetail } from './pages/ImportDetail'
 import { Imports } from './pages/Imports'
+import { MediaLibrary } from './pages/Media'
 import { Model } from './pages/Model'
 import { ProductPage } from './pages/Product'
 import { Products } from './pages/Products'
@@ -21,6 +22,7 @@ const ALL: Role[] = ['admin', 'editor', 'reader']
 const NAV: { to: string; label: string; icon: typeof IconPackage; roles: Role[] }[] = [
   { to: '/products', label: 'Produits', icon: IconPackage, roles: ALL },
   { to: '/categories', label: 'Arborescence', icon: IconBinaryTree, roles: ALL },
+  { to: '/media', label: 'Médias', icon: IconPhoto, roles: ALL },
   { to: '/imports', label: 'Imports', icon: IconUpload, roles: ['admin'] },
   { to: '/exports', label: 'Exports', icon: IconDownload, roles: ['admin'] },
   { to: '/model', label: 'Modèle', icon: IconSchema, roles: ['admin'] },
@@ -69,6 +71,7 @@ function Root() {
             <Route path="/products" element={<Products />} />
             <Route path="/products/:code" element={<ProductPage />} />
             <Route path="/categories" element={<Categories />} />
+            <Route path="/media" element={<MediaLibrary />} />
             {allowed('/imports') && <Route path="/imports" element={<Imports />} />}
             {allowed('/imports') && <Route path="/imports/:id" element={<ImportDetail />} />}
             {allowed('/exports') && <Route path="/exports" element={<Exports />} />}

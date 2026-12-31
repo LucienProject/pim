@@ -11,8 +11,10 @@ export type Attribute = {
   /** Codes autorisés, pour option et options. */
   options?: Set<string>
 }
-/** Complétude d'un type : les attributs à remplir. */
-export type Completeness = { id: number; code: string; typeId: number; attributes: number[] }
+/** Complétude d'un type : les attributs à remplir, et un nombre minimal de liens par type de lien. */
+export type Completeness = { id: number; code: string; typeId: number; attributes: number[]; links: { linkTypeId: number; minimum: number }[] }
+/** Type de lien d'un type de document : vers des produits (d'un type, ou de tous) ou vers des médias. */
+export type LinkType = { id: number; code: string; typeId: number; target: 'product' | 'asset'; targetTypeId: number | null; maxItems: number | null }
 export type Locale = { id: number; code: string; fallback_id: number | null }
 export type Category = { id: number; parent_id: number | null; code: string }
 export type Model = {
@@ -24,6 +26,9 @@ export type Model = {
   typeAttributes: Map<number, Set<number>>
   /** Complétudes de chaque type, dans l'ordre. */
   completeness: Map<number, Completeness[]>
+  linkTypes: Map<number, LinkType>
+  /** Types de lien de chaque type de document, dans l'ordre. */
+  typeLinks: Map<number, LinkType[]>
   /** Les mêmes, par code : l'API ne parle qu'en codes. */
   byCode: {
     attributes: Map<string, Attribute>
@@ -62,8 +67,13 @@ async function readModel(c: pg.ClientBase): Promise<Model> {
   for (const o of options.rows) byAttribute.get(o.attribute_id)?.options?.add(o.code)
   const settings = await c.query<Completeness>(
     `SELECT c.id, c.code, c.document_type_id AS "typeId",
-            array(SELECT a.attribute_id FROM completeness_attribute a WHERE a.completeness_id = c.id ORDER BY a.attribute_id) AS attributes
+            array(SELECT a.attribute_id FROM completeness_attribute a WHERE a.completeness_id = c.id ORDER BY a.attribute_id) AS attributes,
+            coalesce((SELECT jsonb_agg(jsonb_build_object('linkTypeId', l.link_type_id, 'minimum', l.minimum) ORDER BY l.link_type_id)
+                      FROM completeness_link l WHERE l.completeness_id = c.id), '[]') AS links
      FROM completeness c ORDER BY c.position, c.id`)
+  const linkTypes = await c.query<LinkType>(
+    `SELECT id, code, document_type_id AS "typeId", target, target_type_id AS "targetTypeId", max_items AS "maxItems"
+     FROM link_type ORDER BY position, id`)
   const locales = await c.query<Locale>('SELECT id, code, fallback_id FROM locale ORDER BY id')
   const types = await c.query<{ id: number; code: string; kind: 'product' | 'category' }>('SELECT id, code, kind FROM document_type ORDER BY id')
   const categories = await c.query<Category>('SELECT id, parent_id, code FROM category')
@@ -72,10 +82,12 @@ async function readModel(c: pg.ClientBase): Promise<Model> {
   for (const l of links.rows) typeAttributes.get(l.document_type_id)?.add(l.attribute_id)
   const completeness = new Map(types.rows.map((t) => [t.id, [] as Completeness[]]))
   for (const x of settings.rows) completeness.get(x.typeId)?.push(x)
+  const typeLinks = new Map(types.rows.map((t) => [t.id, [] as LinkType[]]))
+  for (const l of linkTypes.rows) typeLinks.get(l.typeId)?.push(l)
   const byId = <T extends { id: number }>(rows: T[]) => new Map(rows.map((x) => [x.id, x]))
   const byCode = <T extends { code: string }>(rows: T[]) => new Map(rows.map((x) => [x.code, x]))
   return {
-    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows), typeAttributes, completeness,
+    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows), typeAttributes, completeness, linkTypes: byId(linkTypes.rows), typeLinks,
     byCode: {
       attributes: byCode(attributes.rows), locales: byCode(locales.rows), types: byCode(types.rows), categories: byCode(categories.rows)
     }
@@ -157,10 +169,19 @@ function decimalsOf(n: number): number {
 }
 
 /** Taux par complétude puis par langue (0 à 1), avec les attributs manquants. Une complétude vide est remplie. */
-export function completenessOf(model: Model, typeId: number, values: Map<number, Record<string, Value>>) {
-  const out: Record<string, Record<string, { ratio: number; missing: number[] }>> = {}
+export type CompletenessResult = { ratio: number; missing: number[]; missingLinks: { linkTypeId: number; have: number; need: number }[] }
+
+/**
+ * Taux par complétude puis par langue (0 à 1), avec ce qui manque. Chaque attribut et chaque exigence de liens
+ * compte pour un élément ; les liens ne dépendent pas de la langue. Une complétude vide est remplie.
+ */
+export function completenessOf(model: Model, typeId: number, values: Map<number, Record<string, Value>>, links: Map<number, number> = new Map()) {
+  const out: Record<string, Record<string, CompletenessResult>> = {}
   for (const c of model.completeness.get(typeId) ?? []) {
-    const perLocale: Record<string, { ratio: number; missing: number[] }> = {}
+    const missingLinks = c.links.filter((x) => (links.get(x.linkTypeId) ?? 0) < x.minimum)
+      .map((x) => ({ linkTypeId: x.linkTypeId, have: links.get(x.linkTypeId) ?? 0, need: x.minimum }))
+    const total = c.attributes.length + c.links.length
+    const perLocale: Record<string, CompletenessResult> = {}
     for (const l of model.locales.values()) {
       const missing = c.attributes.filter((id) => {
         const a = model.attributes.get(id)
@@ -168,7 +189,7 @@ export function completenessOf(model: Model, typeId: number, values: Map<number,
         const v = a.localizable ? localized(model, values, id, l.id) : values.get(NO_LOCALE)?.[id]
         return v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
       })
-      perLocale[l.code] = { ratio: c.attributes.length ? (c.attributes.length - missing.length) / c.attributes.length : 1, missing }
+      perLocale[l.code] = { ratio: total ? (total - missing.length - missingLinks.length) / total : 1, missing, missingLinks }
     }
     out[c.code] = perLocale
   }

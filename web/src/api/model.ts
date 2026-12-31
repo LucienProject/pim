@@ -43,6 +43,21 @@ export const useOptions = (code: string | null | undefined) => useQuery({
   queryFn: () => unwrap(api.GET('/attributes/{code}/options', { params: { path: { code: code! } } }))
 })
 
+/** Groupes dans l'ordre de l'arbre (parent puis enfants, frères dans l'ordre de la liste), avec profondeur et chemin. */
+export function groupTree<T extends { code: string; parent: string | null }>(groups: T[]): (T & { depth: number; path: string[] })[] {
+  const out: (T & { depth: number; path: string[] })[] = []
+  const known = new Set(groups.map((g) => g.code))
+  const visit = (parent: string | null, path: string[]) => {
+    for (const g of groups.filter((x) => (x.parent && known.has(x.parent) ? x.parent : null) === parent)) {
+      if (path.includes(g.code)) continue
+      out.push({ ...g, depth: path.length, path: [...path, g.code] })
+      visit(g.code, [...path, g.code])
+    }
+  }
+  visit(null, [])
+  return out
+}
+
 export const isList = (a: { dataType: string }) => a.dataType === 'option' || a.dataType === 'options'
 
 export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: () => unwrap(api.GET('/categories')) })
