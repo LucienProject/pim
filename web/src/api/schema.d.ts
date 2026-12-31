@@ -1019,7 +1019,7 @@ export interface components {
         DocumentTypeSummary: {
             code: string;
             /** @enum {string} */
-            kind: "product" | "category" | "variant";
+            kind: "product" | "category" | "variant" | "value";
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
@@ -1046,6 +1046,7 @@ export interface components {
                 min?: number | string;
                 max?: number | string;
             };
+            valueType: string | null;
         };
         AttributeDetail: {
             code: string;
@@ -1066,6 +1067,7 @@ export interface components {
                 min?: number | string;
                 max?: number | string;
             };
+            valueType: string | null;
             types: string[];
         };
         AttributeCreate: {
@@ -1092,6 +1094,8 @@ export interface components {
                     [key: string]: string;
                 };
             }[];
+            /** @description type de valeur (nature « value ») : ses types de lien valent pour chaque valeur de la liste */
+            valueType?: string | null;
         };
         AttributePatch: {
             /** @description libellé par code de langue */
@@ -1100,6 +1104,8 @@ export interface components {
             };
             filterable?: boolean;
             rules?: components["schemas"]["Rules"];
+            /** @description type de valeur (nature « value ») : ses types de lien valent pour chaque valeur de la liste */
+            valueType?: string | null;
         };
         LocaleCreate: {
             code: string;
@@ -1111,7 +1117,7 @@ export interface components {
         DocumentTypeCreate: {
             code: string;
             /** @enum {string} */
-            kind?: "product" | "category" | "variant";
+            kind?: "product" | "category" | "variant" | "value";
             /** @description libellé par code de langue */
             labels?: {
                 [key: string]: string;
@@ -1228,7 +1234,7 @@ export interface components {
         DocumentType: {
             code: string;
             /** @enum {string} */
-            kind: "product" | "category" | "variant";
+            kind: "product" | "category" | "variant" | "value";
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
@@ -1284,6 +1290,7 @@ export interface components {
                     min?: number | string;
                     max?: number | string;
                 };
+                valueType: string | null;
                 group: string | null;
             }[];
         };
@@ -1357,6 +1364,10 @@ export interface components {
             labels: {
                 [key: string]: string;
             };
+            /** @description liens par type de lien du type de valeur de l'attribut */
+            links: {
+                [key: string]: string[];
+            };
         };
         OptionCreate: {
             code: string;
@@ -1365,6 +1376,10 @@ export interface components {
                 [key: string]: string;
             };
             position?: number;
+            /** @description par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type */
+            links?: {
+                [key: string]: string[];
+            };
         };
         OptionPatch: {
             /** @description libellé par code de langue */
@@ -1373,6 +1388,10 @@ export interface components {
             };
             /** @description rang, 1 = première */
             position?: number;
+            /** @description une liste remplace celle du type de lien */
+            links?: {
+                [key: string]: string[];
+            };
         };
         AttributePage: {
             items: components["schemas"]["Attribute"][];

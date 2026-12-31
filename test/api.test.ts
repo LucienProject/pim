@@ -114,7 +114,7 @@ test('modèle de données : langues, types, attributs par pages', async () => {
   assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', labels: {}, variantType: null, attributes: 3 })
   const shoes = (await call({ url: '/document-types/shoes' })).body
   assert.equal(shoes.attributes.length, 2000)
-  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true, labels: {}, rules: {}, group: null })
+  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true, labels: {}, rules: {}, valueType: null, group: null })
   const page1 = (await call({ url: '/attributes?limit=1000' })).body
   const page2 = (await call({ url: `/attributes?limit=1000&after=${page1.next}` })).body
   assert.equal(page1.items.length + page2.items.length, 2000)

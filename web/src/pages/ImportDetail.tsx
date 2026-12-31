@@ -34,7 +34,7 @@ export function ImportDetail() {
 
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
   // Types de lien des types de produit et de variante (ou de nœud, selon l'import) : cibles possibles d'une colonne link[…].
-  const kindTypes = types.filter((x) => run.data?.kind === 'categories' ? x.kind === 'category' : x.kind !== 'category')
+  const kindTypes = types.filter((x) => run.data?.kind === 'categories' ? x.kind === 'category' : (x.kind === 'product' || x.kind === 'variant'))
   const details = useQueries({ queries: kindTypes.map((x) => ({
     queryKey: ['document-type', x.code], staleTime: 5 * 60_000,
     queryFn: () => unwrap(api.GET('/document-types/{code}', { params: { path: { code: x.code } } }))

@@ -28,7 +28,7 @@ export function attributeOf(id: number): Attribute {
   return {
     id, code: named ?? `attr_${id}`, localizable,
     data_type: fixed[id] ?? (localizable ? 'text' : kinds[id % 5]!),
-    filterable: id !== A.description && (id <= 20 || id % 50 === 0), rules: {}
+    filterable: id !== A.description && (id <= 20 || id % 50 === 0), rules: {}, value_type_id: null
   }
 }
 

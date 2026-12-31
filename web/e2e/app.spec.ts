@@ -444,3 +444,57 @@ test('variantes : un type de variante, une variante créée depuis le produit, d
     await api(page, 'DELETE', '/attributes/ean_e2e')
   }
 })
+
+test('liens sur les valeurs de liste : un type de valeur, puis des produits liés à une valeur', async ({ page }) => {
+  // Une place parmi les 10 000 attributs du client de démonstration.
+  expect((await api(page, 'DELETE', '/attributes/attr_9997')).status()).toBe(204)
+  expect((await api(page, 'POST', '/attributes', { code: 'teinte_e2e', dataType: 'option', labels: { fr_FR: 'Teinte' }, options: [{ code: 'rouge' }, { code: 'bleu' }] })).status()).toBe(201)
+  try {
+    await login(page)
+    await page.getByRole('link', { name: 'Modèle' }).click()
+    // Le type de valeur ne porte que des types de lien.
+    await page.getByRole('tab', { name: 'Types de document' }).click()
+    await page.getByRole('button', { name: 'Nouveau type' }).click()
+    const newType = page.getByRole('dialog', { name: 'Nouveau type de document' })
+    await newType.getByLabel('Code').fill('teinte')
+    await newType.getByLabel('Libellé (fr_FR)').fill('Teinte')
+    await choose(page, 'Nature', 'Valeurs', 'Valeurs de liste (liens seulement)')
+    await newType.getByRole('button', { name: 'Créer' }).click()
+    await expect(page.getByRole('heading', { name: 'teinte' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /^Attributs \(/ })).toHaveCount(0)
+    const linksPanel = page.getByRole('tabpanel', { name: /^Liens/ })
+    await linksPanel.getByLabel('Nouveau type de lien (code)').fill('phares')
+    await linksPanel.getByLabel('Libellé (fr_FR)').fill('Produits phares')
+    await linksPanel.getByRole('button', { name: 'Ajouter' }).click()
+    await choose(page, /^Cible du lien phares$/, 'Produits', 'Produits')
+    await page.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(page.getByText('Type enregistré')).toBeVisible()
+
+    // La liste adopte ce type de valeur, puis une valeur reçoit ses liens.
+    await page.getByRole('tab', { name: 'Attributs' }).click()
+    await page.getByPlaceholder('Chercher par code ou libellé').fill('teinte_e2e')
+    await page.getByRole('cell', { name: 'teinte_e2e', exact: true }).click()
+    const edit = page.getByRole('dialog')
+    await edit.getByRole('tab', { name: 'Général' }).click()
+    await choose(page, 'Type de valeur', 'Teinte', 'Teinte')
+    await edit.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(page.getByText('Attribut enregistré')).toBeVisible()
+    await page.getByRole('cell', { name: 'teinte_e2e', exact: true }).click()
+    await page.getByRole('button', { name: 'Liens de rouge' }).click()
+    const links = page.getByRole('dialog', { name: /Liens de la valeur/ })
+    for (const code of ['SKU-00000003', 'SKU-00000004']) {
+      await links.getByLabel('Code du produit à lier').fill(code)
+      await links.getByRole('button', { name: 'Lier' }).click()
+      await expect(links.getByRole('link', { name: code })).toBeVisible()
+    }
+    await shot(page, '20-liens-valeur')
+    await links.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(page.getByText('Liens de « rouge » enregistrés')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Liens de rouge' })).toHaveText('2')
+    const options = await (await api(page, 'GET', '/attributes/teinte_e2e/options')).json()
+    expect(options.map((o: { code: string; links: object }) => [o.code, o.links])).toEqual([['rouge', { phares: ['SKU-00000003', 'SKU-00000004'] }], ['bleu', {}]])
+  } finally {
+    await api(page, 'DELETE', '/attributes/teinte_e2e')
+    await api(page, 'DELETE', '/document-types/teinte')
+  }
+})

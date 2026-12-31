@@ -221,6 +221,59 @@ test('liens sur les nœuds : types de lien du type de nœud, retirés si le nœu
   await call({ method: 'PATCH', url: '/categories/catalogue', body: { type: 'rayon' } })
 })
 
+test('liens sur les valeurs de liste : types de lien du type de valeur de l’attribut', async () => {
+  // Un type de valeur ne porte que des types de lien.
+  assert.equal((await call({ method: 'POST', url: '/document-types', body: { code: 'teinte', kind: 'value', attributes: ['name'] } })).status, 422)
+  const created = await call({ method: 'POST', url: '/document-types', body: { code: 'teinte', kind: 'value', linkTypes: [
+    { code: 'echantillon', target: 'asset', maxItems: 1 }, { code: 'phares', target: 'product' }
+  ] } })
+  assert.equal(created.status, 201, JSON.stringify(created.body))
+  assert.equal((await call({ method: 'PATCH', url: '/document-types/teinte', body: { completeness: [{ code: 'web', attributes: [] }] } })).status, 422)
+  assert.equal((await call({ method: 'POST', url: '/attributes', body: { code: 'ean_x', dataType: 'text', valueType: 'teinte' } })).status, 422, 'listes seulement')
+  assert.equal((await call({ method: 'POST', url: '/attributes', body: { code: 'ean_x', dataType: 'text', types: ['teinte'] } })).status, 422, 'pas d’attribut sur un type de valeur')
+  // Sans type de valeur, une valeur ne porte pas de liens.
+  const color = await call({ method: 'POST', url: '/attributes', body: { code: 'coloris', dataType: 'option', options: [{ code: 'rouge' }, { code: 'bleu' }] } })
+  assert.equal(color.status, 201, JSON.stringify(color.body))
+  assert.equal(color.body.valueType, null)
+  assert.equal((await call({ method: 'PATCH', url: '/attributes/coloris/options/rouge', body: { links: { echantillon: ['fiche'] } } })).status, 422)
+  const typed = await call({ method: 'PATCH', url: '/attributes/coloris', body: { valueType: 'teinte' } })
+  assert.equal(typed.status, 200, JSON.stringify(typed.body))
+  assert.equal(typed.body.valueType, 'teinte')
+  const rouge = await call({ method: 'PATCH', url: '/attributes/coloris/options/rouge', body: { links: { echantillon: ['fiche'], phares: ['SAC-1', 'P1'] } } })
+  assert.equal(rouge.status, 200, JSON.stringify(rouge.body))
+  assert.deepEqual(rouge.body.links, { echantillon: ['fiche'], phares: ['SAC-1', 'P1'] })
+  // Mêmes contrôles que sur les fiches.
+  assert.equal((await call({ method: 'PATCH', url: '/attributes/coloris/options/bleu', body: { links: { echantillon: ['fiche', 'visuel-ete-2027'] } } })).status, 422)
+  assert.equal((await call({ method: 'PATCH', url: '/attributes/coloris/options/bleu', body: { links: { phares: ['INCONNU'] } } })).status, 422)
+  assert.equal((await call({ method: 'PATCH', url: '/attributes/coloris/options/bleu', body: { links: { inconnu: [] } } })).status, 422)
+  const vert = await call({ method: 'POST', url: '/attributes/coloris/options', body: { code: 'vert', links: { phares: ['P1'] } } })
+  assert.equal(vert.status, 201, JSON.stringify(vert.body))
+  assert.deepEqual(vert.body.links, { phares: ['P1'] })
+  const list = (await call({ url: '/attributes/coloris/options' })).body
+  assert.deepEqual(list.map((o: any) => [o.code, o.links]), [['rouge', { echantillon: ['fiche'], phares: ['SAC-1', 'P1'] }], ['bleu', {}], ['vert', { phares: ['P1'] }]])
+  // Un média ou un produit supprimé quitte les valeurs ; un type de lien supprimé aussi.
+  assert.equal((await call({ method: 'POST', url: '/media?name=pastille.png', raw: await png(8, 8, '#00f'), type: 'image/png' })).status, 201)
+  await call({ method: 'PATCH', url: '/attributes/coloris/options/bleu', body: { links: { echantillon: ['pastille'] } } })
+  await call({ method: 'DELETE', url: '/media/pastille' })
+  assert.deepEqual((await call({ url: '/attributes/coloris/options' })).body[1].links, {})
+  assert.equal((await call({ method: 'PATCH', url: '/document-types/teinte', body: { linkTypes: [{ code: 'echantillon', target: 'asset', maxItems: 1 }] } })).status, 200)
+  assert.deepEqual((await call({ url: '/attributes/coloris/options' })).body[0].links, { echantillon: ['fiche'] })
+  // La cible d'un type de lien qui a des liens sur des valeurs ne change plus.
+  assert.equal((await call({ method: 'PATCH', url: '/document-types/teinte', body: { linkTypes: [{ code: 'echantillon', target: 'product' }] } })).status, 409)
+  // Un type de valeur utilisé ne se supprime pas ; changer de type de valeur retire les liens.
+  assert.equal((await call({ method: 'DELETE', url: '/document-types/teinte' })).status, 409)
+  assert.equal((await call({ method: 'PATCH', url: '/attributes/coloris', body: { valueType: null } })).status, 200)
+  assert.deepEqual((await call({ url: '/attributes/coloris/options' })).body.map((o: any) => o.links), [{}, {}, {}])
+  // Supprimer une valeur supprime ses liens.
+  await call({ method: 'PATCH', url: '/attributes/coloris', body: { valueType: 'teinte' } })
+  await call({ method: 'PATCH', url: '/attributes/coloris/options/vert', body: { links: { echantillon: ['fiche'] } } })
+  assert.equal((await call({ method: 'DELETE', url: '/attributes/coloris/options/vert' })).status, 204)
+  await withTenant(t, async (c) => assert.equal((await c.query('SELECT count(*)::int AS n FROM option_link')).rows[0].n, 0))
+  // Un type de valeur n'est pas un type de produit.
+  assert.equal((await call({ method: 'POST', url: '/products', body: { code: 'TEINTE-1', type: 'teinte' } })).status, 422)
+  assert.equal((await call({ method: 'PATCH', url: '/document-types/teinte', body: { linkTypes: [{ code: 'echantillon', target: 'product', targetType: 'teinte' }] } })).status, 422)
+})
+
 /** Dépose un CSV, lance l'import et attend la fin du worker ; rend l'import. */
 async function importCsv(name: string, csv: string, kind = 'products', options: object = {}) {
   const draft = await call({ method: 'POST', url: `/imports?kind=${kind}&name=${name}`, raw: Buffer.from(csv), type: 'text/csv' })

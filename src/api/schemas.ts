@@ -67,7 +67,7 @@ export const ExportStart = z.strictObject({
 
 // ---- Modèle de données ----
 const dataType = z.enum(['text', 'option', 'options', 'number', 'boolean', 'date']).describe('options = choix multiple dans une liste')
-const kind = z.enum(['product', 'category', 'variant'])
+const kind = z.enum(['product', 'category', 'variant', 'value'])
 const variantType = z.string().nullable().optional().describe('types de produit : type de variante accepté (nature « variant »), ou null')
 const Labels = z.record(z.string(), z.string().max(255)).describe('libellé par code de langue')
 const bound = z.union([z.number(), z.string()]).nullable().optional()
@@ -76,9 +76,9 @@ export const Rules = z.strictObject({
   decimals: z.number().int().min(0).max(10).nullable().optional().describe('nombre'),
   min: bound.describe('nombre, ou date AAAA-MM-JJ'), max: bound.describe('nombre, ou date AAAA-MM-JJ')
 }).describe('règles de validation, selon le type de données')
-export const Option = z.object({ code: z.string(), labels: Labels })
-export const OptionCreate = z.strictObject({ code: z.string(), labels: Labels.optional(), position: z.number().int().min(1).optional() })
-export const OptionPatch = z.strictObject({ labels: Labels.optional(), position: z.number().int().min(1).optional().describe('rang, 1 = première') })
+export const Option = z.object({ code: z.string(), labels: Labels, links: z.record(z.string(), z.array(z.string())).describe("liens par type de lien du type de valeur de l'attribut") })
+export const OptionCreate = z.strictObject({ code: z.string(), labels: Labels.optional(), position: z.number().int().min(1).optional(), links: links.optional() })
+export const OptionPatch = z.strictObject({ labels: Labels.optional(), position: z.number().int().min(1).optional().describe('rang, 1 = première'), links: links.optional().describe('une liste remplace celle du type de lien') })
 const Group = z.strictObject({
   code: z.string(), labels: Labels.optional(), parent: z.string().nullable().optional().describe('groupe englobant, trois niveaux au plus sous le type')
 })
@@ -95,13 +95,15 @@ const AttributeEntry = z.union([z.string(), z.strictObject({ code: z.string(), g
   .describe('code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe)')
 export const LocaleCreate = z.strictObject({ code: z.string(), fallback: z.string().nullable().optional() })
 export const LocalePatch = z.strictObject({ fallback: z.string().nullable().optional() })
+const valueType = z.string().nullable().optional().describe('type de valeur (nature « value ») : ses types de lien valent pour chaque valeur de la liste')
 export const AttributeCreate = z.strictObject({
   code: z.string(), dataType, localizable: z.boolean().optional(), filterable: z.boolean().optional(), labels: Labels.optional(),
   rules: Rules.optional(),
   types: z.array(z.string()).optional().describe('types de document qui portent l’attribut dès sa création'),
-  options: z.array(z.strictObject({ code: z.string(), labels: Labels.optional() })).max(10_000).optional().describe('valeurs de la liste (option, options)')
+  options: z.array(z.strictObject({ code: z.string(), labels: Labels.optional() })).max(10_000).optional().describe('valeurs de la liste (option, options)'),
+  valueType
 })
-export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional(), rules: Rules.optional() })
+export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional(), rules: Rules.optional(), valueType })
 export const DocumentTypeCreate = z.strictObject({
   code: z.string(), kind: kind.optional(), labels: Labels.optional(), variantType, groups: z.array(Group).optional(),
   attributes: z.array(AttributeEntry).max(2000).optional(), completeness: z.array(CompletenessInput).optional(),
@@ -206,7 +208,7 @@ export const SearchResult = z.object({
 export const Locale = z.object({ code: z.string(), fallback: z.string().nullable() })
 export const DocumentTypeSummary = z.object({ code: z.string(), kind, labels: Labels, variantType: z.string().nullable(), attributes: z.number().int() })
 const StoredRules = z.object({ maxLength: z.number().int().optional(), decimals: z.number().int().optional(), min: z.union([z.number(), z.string()]).optional(), max: z.union([z.number(), z.string()]).optional() })
-export const Attribute = z.object({ code: z.string(), dataType, localizable: z.boolean(), filterable: z.boolean(), labels: Labels, rules: StoredRules })
+export const Attribute = z.object({ code: z.string(), dataType, localizable: z.boolean(), filterable: z.boolean(), labels: Labels, rules: StoredRules, valueType: z.string().nullable() })
 export const AttributeDetail = Attribute.extend({ types: z.array(z.string()) })
 export const DocumentType = z.object({
   code: z.string(), kind, labels: Labels, variantType: z.string().nullable(),

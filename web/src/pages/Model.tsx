@@ -4,11 +4,12 @@ import {
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconArrowDown, IconArrowUp, IconSearch, IconX } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconLink, IconSearch, IconX } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api, unwrap, type Attribute, type Schemas } from '../api/client'
 import { groupTree, isList, labelOf, useAttributes, useDocumentType, useDocumentTypes, useLocales, useOptions, usePurges } from '../api/model'
+import { LinksEditor } from '../components/LinksEditor'
 
 const DATA_TYPES: { value: Attribute['dataType']; label: string }[] = [
   { value: 'text', label: 'Texte' }, { value: 'option', label: 'Liste (choix simple)' }, { value: 'options', label: 'Liste (choix multiple)' }, { value: 'number', label: 'Nombre' },
@@ -19,7 +20,7 @@ const fail = (e: Error) => notifications.show({ color: 'red', message: e.message
 
 /** Après une modification du modèle : tout ce qui en dépend est relu. */
 /** Ce que décrit un type de document. */
-const KIND_LABEL = { product: 'produits', category: 'nœuds', variant: 'variantes' } as const
+const KIND_LABEL = { product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste' } as const
 
 function useRefresh() {
   const queries = useQueryClient()
@@ -164,14 +165,17 @@ function EditAttribute({ code, locale, onClose }: { code: string; locale: string
   const [labels, setLabels] = useState<Record<string, string>>({})
   const [filterable, setFilterable] = useState(false)
   const [rules, setRules] = useState<Rules>({})
+  const [valueType, setValueType] = useState<string | null>(null)
+  const { data: types = [] } = useDocumentTypes()
   useEffect(() => {
     unwrap(api.GET('/attributes/{code}', { params: { path: { code } } })).then((a) => {
-      setDetail(a); setLabels(a.labels); setFilterable(a.filterable); setRules(a.rules)
+      setDetail(a); setLabels(a.labels); setFilterable(a.filterable); setRules(a.rules); setValueType(a.valueType)
     }, fail)
   }, [code])
   const save = useMutation({
     mutationFn: () => unwrap(api.PATCH('/attributes/{code}', { params: { path: { code } }, body: {
       labels, filterable,
+      ...(detail && isList(detail) ? { valueType } : {}),
       // Une règle vidée est envoyée à null : elle est retirée.
       rules: Object.fromEntries((['maxLength', 'decimals', 'min', 'max'] as const).map((k) => [k, rules[k] ?? null]))
     } })),
@@ -205,6 +209,13 @@ function EditAttribute({ code, locale, onClose }: { code: string; locale: string
                 <Switch label="Filtrable (recherche et canaux)" checked={filterable} onChange={(e) => setFilterable(e.currentTarget.checked)}
                   description={filterable !== detail.filterable ? 'Les produits des types qui portent cet attribut seront réindexés.' : undefined} />
                 <RulesForm dataType={a.dataType} rules={rules} onChange={setRules} />
+                {isList(a) && (
+                  <Select label="Type de valeur" placeholder="Aucun : les valeurs ne portent pas de liens" clearable value={valueType} onChange={setValueType}
+                    data={types.filter((t) => t.kind === 'value').map((t) => ({ value: t.code, label: labelOf(t, locale) }))}
+                    description={valueType !== detail.valueType && detail.valueType
+                      ? 'Les liens actuels des valeurs seront retirés à l’enregistrement.'
+                      : 'Ses types de lien s’appliquent à chaque valeur de la liste (échantillon, pictogramme…).'} />
+                )}
               </Stack>
             </Tabs.Panel>
             <Tabs.Panel value="labels" pt="md">
@@ -220,7 +231,7 @@ function EditAttribute({ code, locale, onClose }: { code: string; locale: string
                 </Stack>
               </ScrollArea.Autosize>
             </Tabs.Panel>
-            {isList(a) && <Tabs.Panel value="values" pt="md"><OptionsEditor attribute={code} locale={locale} /></Tabs.Panel>}
+            {isList(a) && <Tabs.Panel value="values" pt="md"><OptionsEditor attribute={code} valueType={detail.valueType} locale={locale} /></Tabs.Panel>}
           </Tabs>
           <Group justify="space-between">
             <Button color="red" variant="subtle" loading={remove.isPending}
@@ -254,9 +265,11 @@ function RulesForm({ dataType, rules, onChange }: { dataType: Attribute['dataTyp
 }
 
 /** Valeurs d'une liste : code (fixe), libellé dans la langue choisie, ordre ; une valeur supprimée quitte les fiches. */
-function OptionsEditor({ attribute, locale }: { attribute: string; locale: string }) {
+function OptionsEditor({ attribute, valueType, locale }: { attribute: string; valueType: string | null; locale: string }) {
   const queries = useQueryClient()
   const { data: options = [] } = useOptions(attribute)
+  const linkTypes = useDocumentType(valueType).data?.linkTypes ?? []
+  const [linking, setLinking] = useState<string | null>(null)
   const [form, setForm] = useState({ code: '', label: '' })
   const [filter, setFilter] = useState('')
   const reload = () => { queries.invalidateQueries({ queryKey: ['options', attribute] }); queries.invalidateQueries({ queryKey: ['purges'] }) }
@@ -289,8 +302,13 @@ function OptionsEditor({ attribute, locale }: { attribute: string; locale: strin
                   <TextInput size="xs" defaultValue={o.labels[locale] ?? ''} placeholder={`Libellé (${locale})`} aria-label={`Libellé de ${o.code}`}
                     onBlur={(e) => e.currentTarget.value !== (o.labels[locale] ?? '') && patch.mutate({ option: o.code, labels: { ...o.labels, [locale]: e.currentTarget.value } })} />
                 </Table.Td>
-                <Table.Td w={100}>
+                <Table.Td w={linkTypes.length ? 150 : 100}>
                   <Group gap={2} wrap="nowrap" justify="flex-end">
+                    {linkTypes.length > 0 && (
+                      <Button size="compact-xs" variant="subtle" leftSection={<IconLink size={12} />} onClick={() => setLinking(o.code)} aria-label={`Liens de ${o.code}`}>
+                        {Object.values(o.links).reduce((n, x) => n + x.length, 0)}
+                      </Button>
+                    )}
                     <ActionIcon size="sm" variant="subtle" color="gray" disabled={i === 0} onClick={() => patch.mutate({ option: o.code, position: i })} aria-label={`Monter ${o.code}`}><IconArrowUp size={12} /></ActionIcon>
                     <ActionIcon size="sm" variant="subtle" color="gray" disabled={i === options.length - 1} onClick={() => patch.mutate({ option: o.code, position: i + 2 })} aria-label={`Descendre ${o.code}`}><IconArrowDown size={12} /></ActionIcon>
                     <ActionIcon size="sm" variant="subtle" color="red" aria-label={`Supprimer ${o.code}`}
@@ -304,12 +322,40 @@ function OptionsEditor({ attribute, locale }: { attribute: string; locale: strin
       </ScrollArea.Autosize>
       {shown.length > 200 && <Text size="xs" c="dimmed">{shown.length - 200} autres valeurs : affinez la recherche.</Text>}
       {!options.length && <Text size="sm" c="dimmed">Aucune valeur : ajoutez-en pour que l'attribut puisse être rempli.</Text>}
+      {linking && (
+        <OptionLinks attribute={attribute} option={options.find((o) => o.code === linking)!} linkTypes={linkTypes} locale={locale}
+          onClose={() => setLinking(null)} onSaved={reload} />
+      )}
       <Group align="flex-end" gap="xs">
         <TextInput size="xs" label="Nouvelle valeur (code)" value={form.code} onChange={(e) => setForm({ ...form, code: e.currentTarget.value })} />
         <TextInput size="xs" label={`Libellé (${locale})`} value={form.label} onChange={(e) => setForm({ ...form, label: e.currentTarget.value })} />
         <Button size="xs" disabled={!form.code.trim()} loading={add.isPending} onClick={() => add.mutate()}>Ajouter</Button>
       </Group>
     </Stack>
+  )
+}
+
+/** Liens d'une valeur, selon les types de lien du type de valeur de l'attribut. */
+function OptionLinks({ attribute, option, linkTypes, locale, onClose, onSaved }: {
+  attribute: string; option: Schemas['Option']; linkTypes: Schemas['DocumentType']['linkTypes']; locale: string; onClose: () => void; onSaved: () => void
+}) {
+  const [edits, setEdits] = useState<Record<string, string[]>>({})
+  const save = useMutation({
+    mutationFn: () => unwrap(api.PATCH('/attributes/{code}/options/{option}', { params: { path: { code: attribute, option: option.code } }, body: { links: edits } })),
+    onSuccess: () => { onSaved(); onClose(); notifications.show({ color: 'green', message: `Liens de « ${option.code} » enregistrés` }) },
+    onError: fail
+  })
+  return (
+    <Modal opened onClose={onClose} size="lg" title={<Text fw={600}>Liens de la valeur <Text span ff="monospace">{option.code}</Text></Text>}>
+      <Stack>
+        <LinksEditor linkTypes={linkTypes} stored={option.links} edits={edits} locale={locale}
+          onChange={(type, codes) => setEdits({ ...edits, [type]: codes })} />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>Annuler</Button>
+          <Button loading={save.isPending} disabled={!Object.keys(edits).length} onClick={() => save.mutate()}>Enregistrer</Button>
+        </Group>
+      </Stack>
+    </Modal>
   )
 }
 
@@ -455,6 +501,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
 
   if (type.error) return <Alert color="red">{type.error.message}</Alert>
   if (!type.data) return null
+  const isValueType = type.data.kind === 'value'
   return (
     <Card withBorder>
       <Stack>
@@ -470,12 +517,13 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
               data={allTypes.filter((t) => t.kind === 'variant').map((t) => ({ value: t.code, label: labelOf(t, locale) }))} />
           )}
         </Group>
-        <Tabs defaultValue="attributes">
+        {/* Un type de valeur ne porte que des types de lien : chaque valeur des listes qui l'utilisent les reçoit. */}
+        <Tabs key={type.data.kind} defaultValue={isValueType ? 'links' : 'attributes'}>
           <Tabs.List>
-            <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>
-            <Tabs.Tab value="groups">Groupes ({groups.length})</Tabs.Tab>
+            {!isValueType && <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>}
+            {!isValueType && <Tabs.Tab value="groups">Groupes ({groups.length})</Tabs.Tab>}
             <Tabs.Tab value="links">Liens ({linkTypes.length})</Tabs.Tab>
-            <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>
+            {!isValueType && <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>}
           </Tabs.List>
           <Tabs.Panel value="attributes" pt="md">
             <Stack>
@@ -546,7 +594,9 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           </Tabs.Panel>
           <Tabs.Panel value="links" pt="md">
             <Stack gap="xs">
-              <Text size="sm" c="dimmed">Liens des fiches de ce type : vers des produits (d'un type, ou de tous) ou vers des médias. Un type de lien supprimé retire ses liens des fiches.</Text>
+              <Text size="sm" c="dimmed">{isValueType
+                ? "Liens de chaque valeur des listes qui utilisent ce type de valeur (échantillon, pictogramme, produits associés…). Un type de lien supprimé retire ses liens des valeurs."
+                : "Liens des fiches de ce type : vers des produits (d'un type, ou de tous) ou vers des médias. Un type de lien supprimé retire ses liens des fiches."}</Text>
               {linkTypes.map((l) => (
                 <Group key={l.code} gap="xs" wrap="nowrap">
                   <Text size="xs" ff="monospace" w={110}>{l.code}</Text>
@@ -556,7 +606,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
                     data={[{ value: 'asset', label: 'Médias' }, { value: 'product', label: 'Produits' }]}
                     onChange={(v) => v && setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, target: v as 'product' | 'asset' } : x)))} />
                   <Select size="xs" w={150} clearable placeholder="Tous les types" disabled={l.target !== 'product'} value={l.targetType} aria-label={`Type cible du lien ${l.code}`}
-                    data={allTypes.filter((t) => t.kind !== 'category').map((t) => ({ value: t.code, label: `${labelOf(t, locale)}${t.kind === 'variant' ? ' (variantes)' : ''}` }))}
+                    data={allTypes.filter((t) => t.kind === 'product' || t.kind === 'variant').map((t) => ({ value: t.code, label: `${labelOf(t, locale)}${t.kind === 'variant' ? ' (variantes)' : ''}` }))}
                     onChange={(v) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, targetType: v } : x)))} />
                   <NumberInput size="xs" w={90} min={1} placeholder="max" value={l.maxItems ?? ''} aria-label={`Maximum de liens ${l.code}`}
                     onChange={(v) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, maxItems: v === '' ? null : Number(v) } : x)))} />
@@ -602,7 +652,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
         </Tabs>
         <Group justify="space-between">
           <Button color="red" variant="subtle" loading={remove.isPending}
-            onClick={() => confirm(`Supprimer le type « ${code} » ? Il ne doit porter aucun produit ni nœud.`) && remove.mutate()}>Supprimer</Button>
+            onClick={() => confirm(`Supprimer le type « ${code} » ? ${isValueType ? 'Aucune liste ne doit l’utiliser.' : 'Il ne doit porter aucun produit ni nœud.'}`) && remove.mutate()}>Supprimer</Button>
           <Group>
             <Button variant="default" disabled={!changed} onClick={reset}>Annuler</Button>
             <Button loading={save.isPending} disabled={!changed} onClick={submit}>Enregistrer</Button>
@@ -630,7 +680,7 @@ function NewItem({ what, taken, locale, onAdd }: { what: 'groupe' | 'complétude
 
 function NewType({ opened, locale, onClose, onCreated }: { opened: boolean; locale: string; onClose: () => void; onCreated: (code: string) => void }) {
   const refresh = useRefresh()
-  const [form, setForm] = useState({ code: '', label: '', kind: 'product' as 'product' | 'category' | 'variant' })
+  const [form, setForm] = useState({ code: '', label: '', kind: 'product' as 'product' | 'category' | 'variant' | 'value' })
   useEffect(() => { if (opened) setForm({ code: '', label: '', kind: 'product' }) }, [opened])
   const create = useMutation({
     mutationFn: () => unwrap(api.POST('/document-types', { body: { code: form.code, kind: form.kind, labels: form.label ? { [locale]: form.label } : {} } })),
@@ -643,7 +693,7 @@ function NewType({ opened, locale, onClose, onCreated }: { opened: boolean; loca
         <TextInput label="Code" required value={form.code} onChange={(e) => setForm({ ...form, code: e.currentTarget.value })} />
         <TextInput label={`Libellé (${locale})`} value={form.label} onChange={(e) => setForm({ ...form, label: e.currentTarget.value })} />
         <Select label="Nature" allowDeselect={false} value={form.kind} onChange={(v) => v && setForm({ ...form, kind: v as typeof form.kind })}
-          data={[{ value: 'product', label: 'Produits' }, { value: 'variant', label: 'Variantes de produits' }, { value: 'category', label: "Nœuds de l'arborescence" }]} />
+          data={[{ value: 'product', label: 'Produits' }, { value: 'variant', label: 'Variantes de produits' }, { value: 'category', label: "Nœuds de l'arborescence" }, { value: 'value', label: 'Valeurs de liste (liens seulement)' }]} />
         <Group justify="flex-end"><Button loading={create.isPending} disabled={!form.code} onClick={() => create.mutate()}>Créer</Button></Group>
       </Stack>
     </Modal>

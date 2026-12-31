@@ -1,6 +1,6 @@
-// Liens d'un produit ou d'un nœud vers des produits ou des médias, par type de lien (défini sur le type de
-// document du propriétaire), ordonnés. Mêmes règles pour les deux : cibles existantes et du bon type,
-// nombre maximal, pas de doublon, pas de lien vers soi-même.
+// Liens d'un produit, d'un nœud ou d'une valeur de liste vers des produits ou des médias, par type de lien
+// (défini sur le type de document du propriétaire), ordonnés. Mêmes règles pour tous : cibles existantes et du
+// bon type, nombre maximal, pas de doublon, pas de lien vers soi-même.
 import type pg from 'pg'
 import { canEdit, type Access } from './access.ts'
 import { InvalidError } from './errors.ts'
@@ -11,8 +11,10 @@ export type LinksInput = Record<string, string[]>
 
 export const LINKS = {
   product: { table: 'product_link', owner: 'product_id' },
-  category: { table: 'category_link', owner: 'category_id' }
+  category: { table: 'category_link', owner: 'category_id' },
+  option: { table: 'option_link', owner: 'option_id' }
 } as const
+export const LINK_TABLES = Object.values(LINKS).map((s) => s.table)
 export type LinkStore = (typeof LINKS)[keyof typeof LINKS]
 /** Propriétaire des liens : son identifiant, son type de document, et son code produit (lien vers soi-même). */
 export type LinkOwner = { id: number; typeId: number | null; productCode?: string }

@@ -59,7 +59,7 @@ test('attributs : codes, libellés et types', async () => {
   const a = await M.createAttribute(t, {
     code: 'height', dataType: 'number', labels: { fr_FR: ' Hauteur ', en_US: '' }, types: ['shoes']
   })
-  assert.deepEqual(a, { code: 'height', dataType: 'number', localizable: false, filterable: false, labels: { fr_FR: 'Hauteur' }, rules: {}, types: ['shoes'] })
+  assert.deepEqual(a, { code: 'height', dataType: 'number', localizable: false, filterable: false, labels: { fr_FR: 'Hauteur' }, rules: {}, valueType: null, types: ['shoes'] })
   assert.deepEqual((await M.getDocumentType(t, 'shoes')).attributes.map((x) => x.code), ['name', 'color', 'weight', 'height'])
   await assert.rejects(M.createAttribute(t, { code: 'Color', dataType: 'text' }), ConflictError, 'codes comparés sans la casse')
   await assert.rejects(M.createAttribute(t, { code: 'category', dataType: 'text' }), InvalidError, 'réservé par l’import')

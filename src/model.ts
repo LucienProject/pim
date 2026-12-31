@@ -10,6 +10,8 @@ export type Attribute = {
   id: number; code: string; data_type: DataType; localizable: boolean; filterable: boolean; rules: Rules
   /** Codes autorisés, pour option et options. */
   options?: Set<string>
+  /** Type de valeur (option, options) : ses types de lien s'appliquent à chaque valeur de la liste. */
+  value_type_id: number | null
 }
 /** Complétude d'un type : les attributs à remplir, et un nombre minimal de liens par type de lien. */
 export type Completeness = { id: number; code: string; typeId: number; attributes: number[]; links: { linkTypeId: number; minimum: number }[] }
@@ -17,8 +19,8 @@ export type Completeness = { id: number; code: string; typeId: number; attribute
 export type LinkType = { id: number; code: string; typeId: number; target: 'product' | 'asset'; targetTypeId: number | null; maxItems: number | null }
 export type Locale = { id: number; code: string; fallback_id: number | null }
 export type Category = { id: number; parent_id: number | null; code: string }
-/** Nature d'un type de document : produits, nœuds de l'arborescence, ou variantes de produits. */
-export type TypeKind = 'product' | 'category' | 'variant'
+/** Nature d'un type de document : produits, nœuds de l'arborescence, variantes de produits, ou valeurs de liste. */
+export type TypeKind = 'product' | 'category' | 'variant' | 'value'
 /** Un type de produit peut accepter des variantes d'un type de variante. */
 export type DocumentType = { id: number; code: string; kind: TypeKind; variantTypeId: number | null }
 export type Model = {
@@ -64,7 +66,7 @@ export async function loadModel(c: pg.ClientBase): Promise<Model> {
 }
 
 async function readModel(c: pg.ClientBase): Promise<Model> {
-  const attributes = await c.query<Attribute>('SELECT id, code, data_type, localizable, filterable, rules FROM attribute')
+  const attributes = await c.query<Attribute>('SELECT id, code, data_type, localizable, filterable, rules, value_type_id FROM attribute')
   const options = await c.query<{ attribute_id: number; code: string }>('SELECT attribute_id, code FROM attribute_option')
   const byAttribute = new Map(attributes.rows.map((a) => [a.id, a]))
   for (const a of attributes.rows) if (a.data_type === 'option' || a.data_type === 'options') a.options = new Set()

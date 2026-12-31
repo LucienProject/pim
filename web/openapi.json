@@ -677,7 +677,8 @@
             "enum": [
               "product",
               "category",
-              "variant"
+              "variant",
+              "value"
             ]
           },
           "labels": {
@@ -772,6 +773,12 @@
                 ]
               }
             }
+          },
+          "valueType": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -780,7 +787,8 @@
           "localizable",
           "filterable",
           "labels",
-          "rules"
+          "rules",
+          "valueType"
         ]
       },
       "AttributeDetail": {
@@ -845,6 +853,12 @@
               }
             }
           },
+          "valueType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "types": {
             "type": "array",
             "items": {
@@ -859,6 +873,7 @@
           "filterable",
           "labels",
           "rules",
+          "valueType",
           "types"
         ]
       },
@@ -934,6 +949,13 @@
               ],
               "additionalProperties": false
             }
+          },
+          "valueType": {
+            "description": "type de valeur (nature « value ») : ses types de lien valent pour chaque valeur de la liste",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -961,6 +983,13 @@
           },
           "rules": {
             "$ref": "#/components/schemas/Rules"
+          },
+          "valueType": {
+            "description": "type de valeur (nature « value ») : ses types de lien valent pour chaque valeur de la liste",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -1006,7 +1035,8 @@
             "enum": [
               "product",
               "category",
-              "variant"
+              "variant",
+              "value"
             ]
           },
           "labels": {
@@ -1473,7 +1503,8 @@
             "enum": [
               "product",
               "category",
-              "variant"
+              "variant",
+              "value"
             ]
           },
           "labels": {
@@ -1698,6 +1729,12 @@
                     }
                   }
                 },
+                "valueType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "group": {
                   "type": [
                     "string",
@@ -1712,6 +1749,7 @@
                 "filterable",
                 "labels",
                 "rules",
+                "valueType",
                 "group"
               ]
             }
@@ -2039,11 +2077,25 @@
               "maxLength": 255
             },
             "description": "libellé par code de langue"
+          },
+          "links": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "liens par type de lien du type de valeur de l'attribut"
           }
         },
         "required": [
           "code",
-          "labels"
+          "labels",
+          "links"
         ]
       },
       "OptionCreate": {
@@ -2067,6 +2119,20 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "links": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "maxItems": 1000,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type"
           }
         },
         "required": [
@@ -2093,6 +2159,20 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "links": {
+            "description": "une liste remplace celle du type de lien",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "maxItems": 1000,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         },
         "additionalProperties": false

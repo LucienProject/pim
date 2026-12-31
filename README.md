@@ -286,6 +286,13 @@ Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](
   porte les liens des types de lien de son type (bannière de rayon, produits mis en vitrine), avec les
   mêmes contrôles (`links` de `GET/PATCH /categories/:code`). Un nœud qui change de type perd les liens
   de l'ancien type.
+- **Liens sur les valeurs de liste** (migration 0012), comme les liens « eav_value » de l'ancien PIM
+  (échantillon de couleur, pictogramme de matière, produits associés à une valeur) : un type de nature
+  `value` ne porte que des types de lien ; un attribut liste le désigne (`valueType`), et chacune de ses
+  valeurs porte alors ces liens, avec les mêmes contrôles (`links` de `GET/POST/PATCH
+  /attributes/:code/options`). Dans l'ancien PIM, ces types de lien valent pour toutes les listes ; ici,
+  un même type de valeur peut servir à toutes, ou à une seule. Changer le type de valeur d'une liste
+  retire les liens de ses valeurs ; supprimer une valeur, un média ou un produit retire les liens concernés.
 - **Import des liens** : une colonne `link[<type>]` (comme dans nos exports) porte les codes liés,
   séparés par `|` ; elle remplace les liens de ce type. Une cellule vide est ignorée, sauf avec l'option
   « effacer ». Chaque ligne est contrôlée (type de lien du type, cibles existantes et du bon type, nombre,
@@ -437,7 +444,7 @@ npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et clie
 | Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
 | Médias | Dépôt de fichiers, grille de vignettes, recherche, fiche du média (aperçu, nom, métadonnées, produits liés, suppression) |
 | Utilisateurs | Membres (rôle, profil, retrait), invitations (lien à copier, annulation), profils d'accès (branches), jetons d'API (créés une fois, révoqués) |
-| Modèle | Attributs (recherche, création, libellés par langue, filtrable, règles, valeurs de liste, suppression), types (libellé, attributs ajoutés, retirés, ordonnés et groupés ; arbre des groupes ; types de lien ; complétudes avec liens requis), langues (repli, ajout, suppression), effacements en cours |
+| Modèle | Attributs (recherche, création, libellés par langue, filtrable, règles, valeurs de liste et leurs liens, type de valeur, suppression), types (libellé, attributs ajoutés, retirés, ordonnés et groupés ; arbre des groupes ; types de lien ; complétudes avec liens requis), langues (repli, ajout, suppression), effacements en cours |
 
 Les libellés des attributs et des types remplacent leurs codes dans la fiche, les filtres et l'import.
 
@@ -528,9 +535,9 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Modèle enrichi : pas d'import ni d'export des listes de valeurs elles-mêmes ; la fiche charge la liste
   de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
   groupes du dernier niveau ; ici, tout niveau est permis.
-- Médias et liens : les médias n'ont ni attributs, ni classement, ni étiquettes ; l'ancien PIM pose aussi
-  des liens sur les valeurs de liste, pas encore ici ; les liens des nœuds n'ont pas
-  d'historique (les nœuds n'en ont pas) ; à l'import, un produit lié doit exister ou figurer dans le même
+- Médias et liens : les médias n'ont ni attributs, ni classement, ni étiquettes ; les liens des nœuds et
+  des valeurs de liste n'ont pas d'historique, et ceux des valeurs ne s'importent ni ne s'exportent pas
+  encore (comme les listes elles-mêmes) ; à l'import, un produit lié doit exister ou figurer dans le même
   lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
   type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de

@@ -2,11 +2,16 @@
 import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
-import { loadModel, type DataType, type Model, type Rules, type TypeKind } from './model.ts'
+import { groupLinks, LINK_TABLES, LINKS, writeLinks, type LinksInput } from './links.ts'
+import { loadModel, type Attribute, type DataType, type Model, type Rules, type TypeKind } from './model.ts'
 
 export type Labels = Record<string, string>
 export type LocaleView = { code: string; fallback: string | null }
-export type AttributeView = { code: string; dataType: DataType; localizable: boolean; filterable: boolean; labels: Labels; rules: Rules }
+export type AttributeView = {
+  code: string; dataType: DataType; localizable: boolean; filterable: boolean; labels: Labels; rules: Rules
+  /** Type de valeur d'une liste : ses types de lien s'appliquent à chaque valeur. */
+  valueType: string | null
+}
 /** Attribut tel que le porte un type : avec son groupe (section de la fiche). */
 export type TypeAttributeView = AttributeView & { group: string | null }
 /** Groupe d'un type ; parent = groupe englobant (trois niveaux au plus sous le type). */
@@ -21,13 +26,15 @@ export type DocumentTypeView = {
   variantType: string | null
   groups: GroupView[]; completeness: CompletenessView[]; linkTypes: LinkTypeView[]; attributes: TypeAttributeView[]
 }
-export type OptionView = { code: string; labels: Labels }
+/** Valeur de liste ; links : liens par type de lien du type de valeur de l'attribut. */
+export type OptionView = { code: string; labels: Labels; links: Record<string, string[]> }
 /** En entrée, les libellés sont facultatifs. */
 type Labelled = { code: string; labels?: Labels }
 /** Règles telles que reçues : une règle à null est retirée. */
 export type RulesInput = { [K in keyof Rules]?: Rules[K] | null }
 
-const ATTRIBUTE = `a.code, a.data_type AS "dataType", a.localizable, a.filterable, a.labels, a.rules`
+const ATTRIBUTE = `a.code, a.data_type AS "dataType", a.localizable, a.filterable, a.labels, a.rules,
+  (SELECT v.code FROM document_type v WHERE v.id = a.value_type_id) AS "valueType"`
 const LISTS = new Set<DataType>(['option', 'options'])
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
 const LOCALE_CODE = /^[a-z]{2,3}(_[A-Z][A-Za-z0-9]{1,7})?$/
@@ -167,8 +174,11 @@ export type AttributeInput = {
   types?: string[]
   /** Valeurs de la liste (option, options), dans l'ordre. */
   options?: Labelled[]
+  /** Type de valeur d'une liste (nature « value »), ou null. */
+  valueType?: string | null
 }
-export type AttributePatch = { labels?: Labels; filterable?: boolean; rules?: RulesInput }
+/** Changer de type de valeur retire des valeurs les liens de l'ancien type. */
+export type AttributePatch = { labels?: Labels; filterable?: boolean; rules?: RulesInput; valueType?: string | null }
 
 export async function createAttribute(t: Tenant, input: AttributeInput): Promise<AttributeView & { types: string[] }> {
   return editModel(t, async (c, model) => {
@@ -184,11 +194,13 @@ export async function createAttribute(t: Tenant, input: AttributeInput): Promise
     const types = (input.types ?? []).map((code) => {
       const d = model.byCode.types.get(code)
       if (!d) throw new InvalidError(`type de document « ${code} » inconnu`)
+      if (d.kind === 'value') throw new InvalidError(`« ${code} » est un type de valeur : il ne porte pas d'attributs`)
       return d
     })
     const { rows: [a] } = await c.query<{ id: number }>(
-      'INSERT INTO attribute (code, data_type, localizable, filterable, labels, rules) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-      [input.code, input.dataType, input.localizable ?? false, input.filterable ?? false, labelsOf(model, input.labels ?? {}), rules])
+      'INSERT INTO attribute (code, data_type, localizable, filterable, labels, rules, value_type_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+      [input.code, input.dataType, input.localizable ?? false, input.filterable ?? false, labelsOf(model, input.labels ?? {}), rules,
+        valueTypeOf(model, input.dataType, input.valueType ?? null)])
     const options = input.options ?? []
     if (new Set(options.map((o) => o.code)).size !== options.length) throw new InvalidError('une valeur apparaît deux fois dans la liste')
     for (const [i, o] of options.entries()) await insertOption(c, model, a!.id, o, i + 1)
@@ -212,6 +224,14 @@ export async function patchAttribute(t: Tenant, code: string, patch: AttributePa
     if (patch.labels) await c.query('UPDATE attribute SET labels = $2 WHERE id = $1', [a.id, labelsOf(model, patch.labels)])
     // De nouvelles règles valent pour les écritures suivantes ; les valeurs déjà saisies ne sont pas revérifiées.
     if (patch.rules) await c.query('UPDATE attribute SET rules = $2 WHERE id = $1', [a.id, rulesOf(a.data_type, patch.rules)])
+    if (patch.valueType !== undefined) {
+      const next = valueTypeOf(model, a.data_type, patch.valueType)
+      if (next !== a.value_type_id) {
+        await c.query('UPDATE attribute SET value_type_id = $2 WHERE id = $1', [a.id, next])
+        // Les liens des valeurs appartenaient aux types de lien de l'ancien type de valeur.
+        await c.query('DELETE FROM option_link l USING attribute_option o WHERE o.id = l.option_id AND o.attribute_id = $1', [a.id])
+      }
+    }
     let reindexed = 0
     if (patch.filterable !== undefined && patch.filterable !== a.filterable) {
       await c.query('UPDATE attribute SET filterable = $2 WHERE id = $1', [a.id, patch.filterable])
@@ -244,13 +264,43 @@ export async function deleteAttribute(t: Tenant, code: string): Promise<void> {
 
 export async function listOptions(t: Tenant, attribute: string): Promise<OptionView[]> {
   return withTenant(t, async (c) => {
-    const a = listAttribute(await loadModel(c), attribute)
-    return (await c.query<OptionView>('SELECT code, labels FROM attribute_option WHERE attribute_id = $1 ORDER BY position, id', [a.id])).rows
+    const model = await loadModel(c)
+    const a = listAttribute(model, attribute)
+    const { rows } = await c.query<{ id: number; code: string; labels: Labels }>(
+      'SELECT id, code, labels FROM attribute_option WHERE attribute_id = $1 ORDER BY position, id', [a.id])
+    const links = await optionLinks(c, model, a.id)
+    return rows.map((o) => ({ code: o.code, labels: o.labels, links: links.get(o.id) ?? {} }))
   })
 }
 
+/** Liens des valeurs d'une liste (toutes, ou une seule), par valeur. */
+async function optionLinks(c: pg.ClientBase, model: Model, attributeId: number, optionId?: number): Promise<Map<number, Record<string, string[]>>> {
+  const { rows } = await c.query<{ option_id: number; link_type_id: number; code: string }>(
+    `SELECT l.option_id, l.link_type_id, coalesce(p.code, s.code) AS code FROM option_link l
+     JOIN attribute_option o ON o.id = l.option_id
+     LEFT JOIN product p ON p.id = l.target_product_id LEFT JOIN asset s ON s.id = l.target_asset_id
+     WHERE o.attribute_id = $1 AND ($2::int IS NULL OR l.option_id = $2) ORDER BY l.option_id, l.link_type_id, l.position`, [attributeId, optionId ?? null])
+  const byOption = new Map<number, typeof rows>()
+  for (const r of rows) byOption.set(r.option_id, [...(byOption.get(r.option_id) ?? []), r])
+  return new Map([...byOption].map(([id, list]) => [id, groupLinks(model, list).links]))
+}
+
+async function readOption(c: pg.ClientBase, model: Model, attributeId: number, code: string): Promise<OptionView> {
+  const { rows: [o] } = await c.query<{ id: number; code: string; labels: Labels }>(
+    'SELECT id, code, labels FROM attribute_option WHERE attribute_id = $1 AND code = $2', [attributeId, code])
+  return { code: o!.code, labels: o!.labels, links: (await optionLinks(c, model, attributeId, o!.id)).get(o!.id) ?? {} }
+}
+
+/** Liens d'une valeur : il faut un type de valeur sur l'attribut, dont ils suivent les types de lien. */
+async function writeOptionLinks(c: pg.ClientBase, model: Model, a: Attribute, code: string, links: LinksInput) {
+  if (!Object.keys(links).length) return
+  if (a.value_type_id === null) throw new InvalidError(`« ${a.code} » n'a pas de type de valeur : ses valeurs ne portent pas de liens`)
+  const { rows: [o] } = await c.query<{ id: number }>('SELECT id FROM attribute_option WHERE attribute_id = $1 AND code = $2', [a.id, code])
+  await writeLinks(c, model, LINKS.option, { id: o!.id, typeId: a.value_type_id }, links)
+}
+
 /** Ajoute une valeur, en dernier ou à la position donnée (1 = première). */
-export async function createOption(t: Tenant, attribute: string, input: Labelled & { position?: number }): Promise<OptionView> {
+export async function createOption(t: Tenant, attribute: string, input: Labelled & { position?: number; links?: LinksInput }): Promise<OptionView> {
   return editModel(t, async (c, model) => {
     const a = listAttribute(model, attribute)
     if (a.options!.has(input.code)) throw new ConflictError(`la valeur « ${input.code} » existe déjà dans « ${attribute} »`)
@@ -260,18 +310,19 @@ export async function createOption(t: Tenant, attribute: string, input: Labelled
     const { rows: [last] } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM attribute_option WHERE attribute_id = $1', [a.id])
     await insertOption(c, model, a.id, input, last!.n + 1)
     if (input.position !== undefined) await moveOption(c, a.id, input.code, input.position)
-    return { code: input.code, labels: labelsOf(model, input.labels ?? {}) }
+    if (input.links) await writeOptionLinks(c, model, a, input.code, input.links)
+    return readOption(c, model, a.id, input.code)
   })
 }
 
-export async function patchOption(t: Tenant, attribute: string, option: string, patch: { labels?: Labels; position?: number }): Promise<OptionView> {
+export async function patchOption(t: Tenant, attribute: string, option: string, patch: { labels?: Labels; position?: number; links?: LinksInput }): Promise<OptionView> {
   return editModel(t, async (c, model) => {
     const a = listAttribute(model, attribute)
     if (!a.options!.has(option)) throw new NotFoundError(`valeur « ${option} » introuvable dans « ${attribute} »`)
     if (patch.labels) await c.query('UPDATE attribute_option SET labels = $3 WHERE attribute_id = $1 AND code = $2', [a.id, option, labelsOf(model, patch.labels)])
     if (patch.position !== undefined) await moveOption(c, a.id, option, patch.position)
-    const { rows: [o] } = await c.query<OptionView>('SELECT code, labels FROM attribute_option WHERE attribute_id = $1 AND code = $2', [a.id, option])
-    return o!
+    if (patch.links) await writeOptionLinks(c, model, a, option, patch.links)
+    return readOption(c, model, a.id, option)
   })
 }
 
@@ -352,7 +403,8 @@ export async function createDocumentType(t: Tenant, input: DocumentTypeInput): P
     if (!CODE.test(input.code)) throw new InvalidError(`code de type « ${input.code} » invalide : lettres, chiffres et _, en commençant par une lettre`)
     if (model.byCode.types.has(input.code)) throw new ConflictError(`le type « ${input.code} » existe déjà`)
     const kind = input.kind ?? 'product'
-    if (!['product', 'category', 'variant'].includes(kind)) throw new InvalidError(`nature « ${kind} » inconnue : product, category ou variant`)
+    if (!['product', 'category', 'variant', 'value'].includes(kind)) throw new InvalidError(`nature « ${kind} » inconnue : product, category, variant ou value`)
+    if (kind === 'value') assertLinksOnly(input)
     const { rows: [d] } = await c.query<{ id: number }>(
       'INSERT INTO document_type (code, kind, labels, variant_type_id) VALUES ($1, $2, $3, $4) RETURNING id',
       [input.code, kind, labelsOf(model, input.labels ?? {}), variantTypeOf(model, kind, input.variantType ?? null)])
@@ -367,6 +419,7 @@ export async function createDocumentType(t: Tenant, input: DocumentTypeInput): P
 export async function patchDocumentType(t: Tenant, code: string, patch: DocumentTypePatch): Promise<DocumentTypeView> {
   return editModel(t, async (c, model) => {
     const d = typeOf(model, code)
+    if (d.kind === 'value') assertLinksOnly(patch)
     if (patch.labels) await c.query('UPDATE document_type SET labels = $2 WHERE id = $1', [d.id, labelsOf(model, patch.labels)])
     if (patch.variantType !== undefined) {
       const next = variantTypeOf(model, d.kind, patch.variantType)
@@ -412,6 +465,8 @@ export async function deleteDocumentType(t: Tenant, code: string): Promise<void>
     if (Number(used!.n) > 0) throw new ConflictError(`le type « ${code} » est utilisé par ${used!.n} ${ownersOf(d.kind)}`)
     const users = [...model.types.values()].filter((x) => x.variantTypeId === d.id).map((x) => `« ${x.code} »`)
     if (users.length) throw new ConflictError(`le type « ${code} » est le type de variante de ${users.join(', ')}`)
+    const lists = [...model.attributes.values()].filter((a) => a.value_type_id === d.id).map((a) => `« ${a.code} »`)
+    if (lists.length) throw new ConflictError(`le type « ${code} » est le type de valeur de ${lists.join(', ')}`)
     await assertUnfiltered(c, 'type', d.id, `le type « ${code} »`)
     await c.query('DELETE FROM document_type_attribute WHERE document_type_id = $1', [d.id])
     await c.query('DELETE FROM document_type WHERE id = $1', [d.id])
@@ -421,7 +476,23 @@ export async function deleteDocumentType(t: Tenant, code: string): Promise<void>
 // ---- Outils ----
 
 /** Ce que décrit un type, pour les messages. */
-const ownersOf = (kind: TypeKind) => ({ product: 'produits', category: 'nœuds', variant: 'variantes' })[kind]
+const ownersOf = (kind: TypeKind) => ({ product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste' })[kind]
+
+/** Un type de valeur ne porte que des libellés et des types de lien. */
+function assertLinksOnly(input: { attributes?: unknown[]; groups?: unknown[]; completeness?: unknown[]; variantType?: string | null }) {
+  if (input.attributes?.length || input.groups?.length || input.completeness?.length || input.variantType) {
+    throw new InvalidError('un type de valeur ne porte que des types de lien : ni attributs, ni groupes, ni complétudes, ni variantes')
+  }
+}
+
+/** Type de valeur d'une liste : un type de nature « value », ou null. */
+function valueTypeOf(model: Model, dataType: DataType, code: string | null): number | null {
+  if (code === null) return null
+  if (!LISTS.has(dataType)) throw new InvalidError(`type de valeur sans objet pour le type ${dataType} : listes seulement`)
+  const v = model.byCode.types.get(code)
+  if (!v || v.kind !== 'value') throw new InvalidError(`type de valeur « ${code} » inconnu`)
+  return v.id
+}
 
 /** Type de variante accepté par un type de produit : un type de nature « variante », ou null. */
 function variantTypeOf(model: Model, kind: TypeKind, code: string | null): number | null {
@@ -600,13 +671,13 @@ async function setLinkTypes(c: pg.ClientBase, model: Model, typeId: number, list
     let targetType: number | null = null
     if (x.targetType) {
       const t = model.byCode.types.get(x.targetType)
-      if (x.target !== 'product' || !t || t.kind === 'category') throw new InvalidError(`type de lien « ${x.code} » : type de produit ou de variante cible « ${x.targetType} » inconnu`)
+      if (x.target !== 'product' || !t || t.kind === 'category' || t.kind === 'value') throw new InvalidError(`type de lien « ${x.code} » : type de produit ou de variante cible « ${x.targetType} » inconnu`)
       targetType = t.id
     }
     if (x.maxItems != null && (!Number.isInteger(x.maxItems) || x.maxItems < 1)) throw new InvalidError(`type de lien « ${x.code} » : nombre maximal entier ≥ 1 attendu`)
     const existing = current.find((l) => l.code === x.code)
     if (existing && existing.target !== x.target) {
-      const { rows } = await c.query('SELECT 1 FROM product_link WHERE link_type_id = $1 LIMIT 1', [existing.id])
+      const { rows } = await c.query(LINK_TABLES.map((t) => `(SELECT 1 FROM ${t} WHERE link_type_id = $1 LIMIT 1)`).join(' UNION ALL '), [existing.id])
       if (rows.length) throw new ConflictError(`type de lien « ${x.code} » : des liens existent, sa cible ne change plus`)
     }
     await c.query(
