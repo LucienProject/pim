@@ -101,6 +101,29 @@ CREATE TABLE IF NOT EXISTS catalog.mail_outbox (
   sent_at    timestamptz
 );
 
+-- Tâches de fond (exports, imports, effacements de valeurs), traitées par le worker (src/worker.ts).
+-- Une tâche prise est louée (locked_until) et son bail renouvelé tant qu'elle tourne : si le worker
+-- s'arrête, le bail expire et un autre la reprend, jusqu'à max_attempts tentatives.
+CREATE TABLE IF NOT EXISTS catalog.job (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind         text NOT NULL CHECK (kind IN ('export', 'import', 'purge')),
+  tenant_code  text NOT NULL REFERENCES catalog.tenant (code) ON DELETE CASCADE,
+  payload      jsonb NOT NULL DEFAULT '{}',
+  -- Deux demandes identiques en attente n'en font qu'une (ex. effacements d'un client).
+  dedupe_key   text,
+  status       text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  attempts     int NOT NULL DEFAULT 0,
+  max_attempts int NOT NULL DEFAULT 3,
+  locked_by    text,
+  locked_until timestamptz,
+  error        text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  started_at   timestamptz,
+  finished_at  timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS job_dedupe ON catalog.job (dedupe_key) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS job_open ON catalog.job (id) WHERE status IN ('queued', 'running');
+
 -- Rôle de l'application, commun à tout le serveur. Il ne possède rien : il lit l'annuaire, et gère
 -- comptes, sessions, invitations et jetons. Créer un client (base, index) reste au rôle d'administration.
 DO $$ BEGIN
@@ -112,5 +135,5 @@ GRANT USAGE ON SCHEMA catalog TO pim_app;
 GRANT SELECT ON catalog.tenant, catalog.api_token TO pim_app;
 GRANT INSERT, UPDATE ON catalog.api_token TO pim_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON catalog.user_account, catalog.membership, catalog.session, catalog.invitation,
-  catalog.password_reset, catalog.mail_outbox TO pim_app;
+  catalog.password_reset, catalog.mail_outbox, catalog.job TO pim_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA catalog TO pim_app;

@@ -976,8 +976,11 @@ export interface components {
         };
         Job: {
             id: number;
-            /** @constant */
-            status: "running";
+            /**
+             * @description confié au worker
+             * @constant
+             */
+            status: "queued";
             href: string;
         };
         ExportStart: {
@@ -990,7 +993,7 @@ export interface components {
             id: number;
             channel: string;
             /** @enum {string} */
-            status: "running" | "done" | "failed";
+            status: "queued" | "running" | "done" | "failed";
             /** @description date ISO 8601 */
             startedAt: string;
             finishedAt: string | null;
@@ -1008,7 +1011,7 @@ export interface components {
             /** @enum {string} */
             format: "csv" | "xlsx";
             /** @enum {string} */
-            status: "draft" | "running" | "done" | "failed";
+            status: "draft" | "queued" | "running" | "done" | "failed";
             dryRun: boolean;
             analysis: {
                 header: string[];
@@ -1076,8 +1079,11 @@ export interface components {
         };
         ImportStarted: {
             id: number;
-            /** @constant */
-            status: "running";
+            /**
+             * @description confié au worker
+             * @constant
+             */
+            status: "queued";
             href: string;
             dryRun: boolean;
         };

@@ -22,7 +22,7 @@ export function ImportDetail() {
   const queries = useQueryClient()
   const run = useQuery({
     queryKey: ['import', id], queryFn: () => unwrap(api.GET('/imports/{id}', { params: { path: { id } } })),
-    refetchInterval: (q) => (q.state.data?.status === 'running' ? 1000 : false)
+    refetchInterval: (q) => (q.state.data?.status === 'running' || q.state.data?.status === 'queued' ? 1000 : false)
   })
   const { data: attributes = [] } = useAttributes()
   const { data: locales = [] } = useLocales()
@@ -30,7 +30,7 @@ export function ImportDetail() {
   const [mapping, setMapping] = useState<Record<string, ImportTarget>>({})
   const [options, setOptions] = useState<Options>({})
   const [problem, setProblem] = useState<string | null>(null)
-  useEffect(() => { if (run.data && run.data.status !== 'running') { setMapping(run.data.mapping); setOptions(run.data.options) } }, [run.data?.status, run.data?.id])
+  useEffect(() => { if (run.data && run.data.status !== 'running' && run.data.status !== 'queued') { setMapping(run.data.mapping); setOptions(run.data.options) } }, [run.data?.status, run.data?.id])
 
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
   const targets = useMemo(() => run.data ? [
@@ -61,7 +61,7 @@ export function ImportDetail() {
   if (run.error) return <Alert color="red">{run.error.message}</Alert>
   if (!run.data) return <Loader />
   const r = run.data
-  const running = r.status === 'running'
+  const running = r.status === 'running' || r.status === 'queued'
   const setTarget = (column: string, value: string | null, locale: string | null) => {
     let t: ImportTarget = { field: 'ignore' }
     if (value?.startsWith('attr:')) {

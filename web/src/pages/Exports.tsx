@@ -21,7 +21,7 @@ export function Exports() {
   useEffect(() => { if (!channel && channels[0]) setChannel(channels[0].code) }, [channels])
   const list = useQuery({
     queryKey: ['exports'], queryFn: () => unwrap(api.GET('/exports')),
-    refetchInterval: (q) => (q.state.data?.some((x) => x.status === 'running') ? 1000 : false)
+    refetchInterval: (q) => (q.state.data?.some((x) => x.status === 'running' || x.status === 'queued') ? 1000 : false)
   })
   const start = useMutation({
     mutationFn: () => unwrap(api.POST('/channels/{channel}/exports', { params: { path: { channel: channel! } }, body: {

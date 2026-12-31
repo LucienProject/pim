@@ -117,7 +117,8 @@ curl -H "Authorization: Bearer pim_…" localhost:3000/v1/products/SKU-00000005
 - **Erreurs** : toujours `{ "error": { "status", "message" } }`. 422 pour une valeur ou une règle refusée
   (y compris celles vérifiées en base : feuilles, plafonds, boucles), 409 pour un doublon ou un élément
   encore utilisé, 404 introuvable, 403 interdit, 401 non authentifié, 429 trop de tentatives.
-- **Exports** : exécutés en tâche de fond dans le processus de l'API, fichiers dans `exports/<client>/`.
+- **Exports et imports** : l'API les enregistre « en attente » (202) et les dépose dans la file ; le
+  worker les exécute (voir « Worker »). Archives dans `exports/<client>/`.
 - **Indexation** ([src/indexer.ts](src/indexer.ts)) : toute écriture réussie relance, après la réponse,
   l'indexation des entrées de l'outbox du client. Les appels rapprochés se regroupent (une passe en cours
   est relancée à sa fin, jamais doublée), le modèle est relu à chaque lot, et une passe se termine par un
@@ -217,13 +218,48 @@ et supprimer une langue changent le modèle tout de suite : la valeur n'est plus
 exportée. Les valeurs elles-mêmes partent ensuite, en arrière-plan, par lots de 1 000 produits verrouillés
 dans le même ordre qu'une écriture. Chaque produit modifié change de version (l'export différentiel le
 reprend), reçoit une entrée d'historique (auteur `modèle`, avec les valeurs effacées) et passe par
-l'outbox. La file `value_purge` garde un curseur : une purge interrompue reprend au prochain démarrage de
-l'API, ou par `node src/cli.ts purge --tenant …`. Un attribut ne peut pas revenir dans un type tant que
+l'outbox. Le worker les traite ; la file `value_purge` garde un curseur, si bien qu'une purge interrompue
+reprend là où elle s'était arrêtée (ou par `node src/cli.ts purge --tenant …`). Un attribut ne peut pas revenir dans un type tant que
 l'effacement de ses anciennes valeurs n'est pas fini (409).
 
 Mesuré sur le client de 500 000 produits × 30 langues : retirer `name` (traduit, 30 langues) du type
 `shoes` modifie le modèle aussitôt, puis efface ses valeurs sur 200 000 produits en 86 s et les réindexe
 en 66 s. Les fiches restent modifiables pendant ce temps.
+
+## Worker
+
+Exports, imports et effacements de valeurs ne tournent plus dans l'API : elle les dépose dans une file,
+et un ou plusieurs workers les traitent ([src/worker.ts](src/worker.ts), [src/queue.ts](src/queue.ts)).
+
+```bash
+npm run worker                     # ou node src/cli.ts worker ; plusieurs peuvent tourner en même temps
+PIM_WORKER=inline npm run api      # développement : un worker dans le processus de l'API
+```
+
+- **File** : table `catalog.job` de l'annuaire, sans dépendance de plus. Un worker prend la plus
+  ancienne tâche prête avec `FOR UPDATE SKIP LOCKED`, et l'API le réveille par `NOTIFY` (sinon il
+  relève la file toutes les 5 s).
+- **Bail** : une tâche prise est louée 60 s (`PIM_JOB_LEASE_SECONDS`), bail renouvelé tous les tiers de
+  cette durée. Si le worker disparaît (arrêt brutal, panne de machine), le bail expire et un autre worker
+  la reprend. Au bout de 3 tentatives interrompues, la tâche est abandonnée et l'échec inscrit sur
+  l'export ou l'import, là où l'utilisateur le voit.
+- **Rejouable** : au moins une exécution, donc chaque traitement peut repartir. Un export recommence
+  sous le même numéro (la photo est prise dans une seule transaction) ; un import repart du début avec un
+  rapport remis à zéro (les lignes déjà écrites deviennent « inchangées ») ; un effacement reprend à
+  son curseur. Une tâche déjà terminée n'est pas refaite.
+- **Erreurs** : une erreur du traitement (langue inconnue, fichier illisible) est définitive, sans
+  nouvelle tentative ; seules les interruptions sont rejouées.
+- **Équité** : un client ne fait tourner qu'une tâche de chaque sorte à la fois ; deux demandes
+  d'effacement en attente pour un client n'en font qu'une.
+- **Arrêt propre** : sur `SIGTERM`, le worker cesse de prendre des tâches et termine celles en cours
+  (30 s au plus ; au-delà, elles seront reprises à l'expiration du bail).
+- **Balayage** : toutes les 10 s, le worker indexe l'outbox des clients (écritures faites hors de l'API)
+  et relance les effacements en attente dont la demande se serait perdue. L'API, elle, indexe toujours
+  ses propres écritures tout de suite.
+
+Vérifié sur le client de 500 000 produits : un export complet lancé, son worker tué par `kill -9` au
+bout de 15 s, un second worker le reprend à l'expiration du bail (15 s pour l'essai) et le termine ;
+la tâche compte 2 tentatives, l'archive est complète (515 Mo, 500 000 produits).
 
 ## Import CSV/Excel
 
@@ -273,6 +309,7 @@ publique, par un client typé généré depuis la description OpenAPI.
 
 ```bash
 npm run api          # API sur le port 3000
+npm run worker       # exports, imports et effacements (ou PIM_WORKER=inline npm run api)
 npm run web          # interface sur http://localhost:5173 (relaie /v1 vers l'API)
                      # puis « Créer un espace », ou un compte sur un espace existant : node src/cli.ts admin --tenant demo --email …
 npm run openapi      # après un changement de l'API : régénère web/openapi.json et web/src/api/schema.d.ts
@@ -367,9 +404,11 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   création à part). Pas encore de SSO ni de double authentification.
 - Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
   PIM) attendent la gestion des médias.
-- Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
-- Les effacements de valeurs tournent aussi dans le processus de l'API (ils reprennent au redémarrage).
-- L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin, et tourne lui aussi dans le processus de l'API.
+- Worker : l'API et les workers doivent partager les dossiers `exports/` et `imports/` (même machine ou
+  volume partagé) ; un stockage objet (S3) les remplacera. Un export ou un import interrompu repart du
+  début, pas de là où il en était. La file n'a pas encore d'écran de suivi ni de purge des tâches
+  terminées.
+- L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
   libellé), et l'application n'est pas encore servie par l'API en production (seulement en
   développement, par le relais de Vite).

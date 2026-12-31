@@ -1,6 +1,6 @@
 import { createWriteStream } from 'node:fs'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type pg from 'pg'
@@ -11,6 +11,10 @@ import { compile, type Filter } from './filter.ts'
 import { drainOutbox } from './indexer.ts'
 import { categoryPath, loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
+
+/** Dossier des archives, partagé par l'API (téléchargement) et le worker (écriture). */
+const EXPORTS_DIR = resolve(process.env.PIM_EXPORTS ?? 'exports')
+export const exportFile = (t: Tenant, runId: number) => resolve(EXPORTS_DIR, t.code, `${runId}.zip`)
 
 export type ExportOptions = {
   channel: string
@@ -54,17 +58,35 @@ export function csvCell(v: unknown): string {
 const csvLine = (cells: unknown[]) => cells.map(csvCell).join(',') + '\r\n'
 const BOM = '\uFEFF'
 
+/** Exporte un canal tout de suite (ligne de commande) : enregistrement puis exécution. */
 export async function exportChannel(t: Tenant, o: ExportOptions): Promise<Report> {
-  const log = o.log ?? (() => {})
-  const { runId, channelId } = await withTenant(t, async (c) => {
-    const { rows: [ch] } = await c.query<{ id: number }>('SELECT id FROM channel WHERE code = $1', [o.channel])
-    if (!ch) throw new NotFoundError(`canal « ${o.channel} » introuvable`)
-    const { rows: [run] } = await c.query<{ id: number }>(
-      'INSERT INTO export_run (channel_id) VALUES ($1) RETURNING id', [ch.id])
-    return { runId: run!.id, channelId: ch.id }
-  })
-  const out = typeof o.out === 'function' ? o.out(runId) : o.out
+  const runId = await createExportRun(t, o.channel)
   o.onRun?.(runId)
+  return (await runExport(t, runId, o))!
+}
+
+/** Enregistre un export « en attente » ; le worker l'exécutera (runExport). */
+export async function createExportRun(t: Tenant, channel: string): Promise<number> {
+  return withTenant(t, async (c) => {
+    const { rows: [ch] } = await c.query<{ id: number }>('SELECT id FROM channel WHERE code = $1', [channel])
+    if (!ch) throw new NotFoundError(`canal « ${channel} » introuvable`)
+    const { rows: [run] } = await c.query<{ id: number }>(`INSERT INTO export_run (channel_id, status) VALUES ($1, 'queued') RETURNING id`, [ch.id])
+    return run!.id
+  })
+}
+
+/**
+ * Exécute un export enregistré. Rejouable : un export interrompu (worker arrêté) repart de zéro sous le même
+ * numéro, la photo étant prise dans une seule transaction. Un export déjà terminé n'est pas refait (null).
+ */
+export async function runExport(t: Tenant, runId: number, o: Omit<ExportOptions, 'channel' | 'onRun'>): Promise<Report | null> {
+  const log = o.log ?? (() => {})
+  const started = await withTenant(t, async (c) => (await c.query<{ channel_id: number }>(
+    `UPDATE export_run SET status = 'running', started_at = now() WHERE id = $1 AND status IN ('queued', 'running') RETURNING channel_id`,
+    [runId])).rows[0])
+  if (!started) return null
+  const channelId = started.channel_id
+  const out = typeof o.out === 'function' ? o.out(runId) : o.out
   const partial = `${out}.partial`
   try {
     await mkdir(dirname(out), { recursive: true })
@@ -109,7 +131,7 @@ export async function exportChannel(t: Tenant, o: ExportOptions): Promise<Report
 
 type Selection = { locales: Locale[]; attributes: Set<number> | null }
 
-function select(model: Model, o: ExportOptions): Selection {
+function select(model: Model, o: Pick<ExportOptions, 'locales' | 'attributes'>): Selection {
   const pick = <T extends { code: string }>(all: Iterable<T>, codes: string[], what: string): T[] => {
     const byCode = new Map([...all].map((x) => [x.code, x]))
     return codes.map((code) => {

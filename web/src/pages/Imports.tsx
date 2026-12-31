@@ -14,7 +14,7 @@ export function Imports() {
   const [kind, setKind] = useState<'products' | 'categories'>('products')
   const [busy, setBusy] = useState(false)
   const navigate = useNavigate()
-  const list = useQuery({ queryKey: ['imports'], queryFn: () => unwrap(api.GET('/imports')), refetchInterval: (q) => (q.state.data?.some((i) => i.status === 'running') ? 2000 : false) })
+  const list = useQuery({ queryKey: ['imports'], queryFn: () => unwrap(api.GET('/imports')), refetchInterval: (q) => (q.state.data?.some((i) => i.status === 'running' || i.status === 'queued') ? 2000 : false) })
 
   /** Le fichier part tel quel dans le corps : l'API le reçoit en flux et l'analyse. */
   const upload = async (file: File) => {

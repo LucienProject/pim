@@ -10,13 +10,14 @@ process.env.PIM_PREFIX = 'pimapi'
 const exportsDir = await mkdtemp(join(tmpdir(), 'pim-api-exports-'))
 process.env.PIM_EXPORTS = exportsDir
 process.env.PIM_IMPORTS = join(exportsDir, 'imports')
-process.env.PIM_SWEEP_MS = '200' // balayage de l'outbox rapproché, pour le tester
+process.env.PIM_WORKER = 'inline' // exports, imports et effacements passent par la file, traités par un worker intégré
+process.env.PIM_SWEEP_MS = '200' // balayage des clients rapproché, pour le tester
 // Chemin calculé : dist/ n'a pas de déclarations de types, on reprend celles des sources.
 const dist = (path: string) => import(new URL(`../dist/${path}`, import.meta.url).href)
 const { createApp, registeredRoutes } = await dist('api/app.js') as typeof import('../src/api/app.ts')
 const { openApiDocument, responsesOf, ROUTES } = await dist('api/openapi.js') as typeof import('../src/api/openapi.ts')
 const { withTenant } = await dist('db.js') as typeof import('../src/db.ts')
-const { reindex } = await dist('indexer.js') as typeof import('../src/indexer.ts')
+const { drainOutbox, reindex } = await dist('indexer.js') as typeof import('../src/indexer.ts')
 const { updateProduct } = await dist('products.js') as typeof import('../src/products.ts')
 const { categoryOf, productOf, seed } = await dist('seed.js') as typeof import('../src/seed.ts')
 const { createToken, revokeToken } = await dist('tokens.js') as typeof import('../src/tokens.ts')
@@ -42,6 +43,12 @@ after(async () => {
   await app?.close() // attend les exports en cours, puis ferme les connexions
   await rm(exportsDir, { recursive: true })
 })
+
+/** Attend que l'outbox du client soit indexée (l'indexation suit les écritures, après la réponse). */
+async function indexed() {
+  const t = await (await dist('tenants.js') as typeof import('../src/tenants.ts')).openTenant('api')
+  await drainOutbox(t)
+}
 
 type Call = { method?: string; url: string; body?: unknown; token?: string | null; raw?: string; type?: string }
 async function call({ method = 'GET', url, body, token = admin, raw, type = 'application/json' }: Call) {
@@ -159,6 +166,7 @@ test('les règles du modèle et de la base remontent en erreurs lisibles', async
 })
 
 test('recherche par codes, avec pagination complète et sans doublon', async () => {
+  await indexed() // les écritures des tests précédents (création puis suppression) sont indexées après leur réponse
   const filter = { category: 'shoes' }
   const seen: string[] = []
   let next: string | null = null
@@ -182,6 +190,7 @@ test('recherche par codes, avec pagination complète et sans doublon', async () 
 })
 
 test('un jeton limité à une branche ne voit et ne modifie que cette branche', async () => {
+  await indexed()
   const textile = first(isTextile)
   const shoe = first(isShoe)
   assert.equal((await call({ url: `/products/${textile}`, token: shoesOnly })).status, 404)
@@ -221,7 +230,7 @@ test("export de canal : lancement, suivi puis téléchargement de l'archive", as
   let status: any
   for (let i = 0; i < 300; i++) {
     status = (await call({ url: `/exports/${id}` })).body
-    if (status.status !== 'running') break
+    if (status.status !== 'queued' && status.status !== 'running') break
     await new Promise((r) => setTimeout(r, 100))
   }
   assert.equal(status.status, 'done', JSON.stringify(status))
@@ -265,7 +274,7 @@ test('import par l\'API : dépôt du fichier, correspondance, exécution en tâc
   let status: any
   for (let i = 0; i < 100; i++) {
     status = (await call({ url: `/imports/${id}` })).body
-    if (status.status !== 'running') break
+    if (status.status !== 'queued' && status.status !== 'running') break
     await new Promise((r) => setTimeout(r, 50))
   }
   assert.equal(status.status, 'done', JSON.stringify(status))

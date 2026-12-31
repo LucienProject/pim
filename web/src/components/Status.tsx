@@ -1,7 +1,7 @@
 import { Badge } from '@mantine/core'
 
 const STATUS: Record<string, [string, string]> = {
-  draft: ['gray', 'à lancer'], running: ['blue', 'en cours'], done: ['green', 'terminé'], failed: ['red', 'en échec']
+  draft: ['gray', 'à lancer'], queued: ['yellow', 'en attente'], running: ['blue', 'en cours'], done: ['green', 'terminé'], failed: ['red', 'en échec']
 }
 export const StatusBadge = ({ status, dryRun }: { status: string; dryRun?: boolean }) => {
   const [color, label] = STATUS[status] ?? ['gray', status]

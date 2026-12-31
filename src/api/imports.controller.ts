@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { Body, Controller, Get, Header, HttpCode, Inject, Param, ParseIntPipe, Patch, Post, Query, StreamableFile } from '@nestjs/common'
+import { Body, Controller, Get, Header, HttpCode, Param, ParseIntPipe, Patch, Post, Query, StreamableFile } from '@nestjs/common'
 import type { z } from 'zod'
 import { InvalidError } from '../errors.ts'
-import { beginImport, createImport, executeImport, getImport, importErrors, listImports, updateImport } from '../import/runs.ts'
+import { beginImport, createImport, getImport, importErrors, listImports, updateImport } from '../import/runs.ts'
+import { enqueue } from '../queue.ts'
 import { csvCell } from '../exporter.ts'
 import { Ctx, requireFullAccess, type Pim } from './context.ts'
-import { Jobs } from './jobs.ts'
 import { ImportPatch, ImportRun, ImportUpload } from './schemas.ts'
 import { Zod } from './zod.pipe.ts'
 
@@ -20,8 +20,6 @@ export const UPLOAD_TYPES = ['text/csv', 'application/octet-stream', 'applicatio
 /** Imports de produits ou d'arborescence. Ils écrivent dans tout le catalogue : réservés à l'accès complet. */
 @Controller('imports')
 export class ImportsController {
-  private readonly jobs: Jobs
-  constructor(@Inject(Jobs) jobs: Jobs) { this.jobs = jobs }
 
   /** Corps = le fichier brut. ?kind=products|categories&name=fichier.csv */
   @Post()
@@ -51,13 +49,13 @@ export class ImportsController {
     return updateImport(pim.tenant, id, body)
   }
 
-  /** Passe l'import en cours tout de suite (409 s'il l'est déjà), puis l'exécute en tâche de fond. */
+  /** Met l'import en attente tout de suite (409 s'il l'est déjà), puis le confie au worker. */
   @Post(':id/run') @HttpCode(202)
   async run(@Ctx() pim: Pim, @Param('id', ParseIntPipe) id: number, @Body(new Zod(ImportRun)) body: z.infer<typeof ImportRun>) {
     requireFullAccess(pim)
     await beginImport(pim.tenant, id, body.dryRun ?? false)
-    this.jobs.track(`${pim.tenant.code} : import ${id}`, executeImport(pim.tenant, id))
-    return { id, status: 'running', dryRun: body.dryRun ?? false, href: `/v1/imports/${id}` }
+    await enqueue('import', pim.tenant.code, { id })
+    return { id, status: 'queued', dryRun: body.dryRun ?? false, href: `/v1/imports/${id}` }
   }
 
   @Get(':id/errors') @Header('content-type', 'text/csv; charset=utf-8')

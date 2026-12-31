@@ -1066,7 +1066,8 @@
           },
           "status": {
             "type": "string",
-            "const": "running"
+            "const": "queued",
+            "description": "confié au worker"
           },
           "href": {
             "type": "string"
@@ -1119,6 +1120,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "queued",
               "running",
               "done",
               "failed"
@@ -1200,6 +1202,7 @@
             "type": "string",
             "enum": [
               "draft",
+              "queued",
               "running",
               "done",
               "failed"
@@ -1503,7 +1506,8 @@
           },
           "status": {
             "type": "string",
-            "const": "running"
+            "const": "queued",
+            "description": "confié au worker"
           },
           "href": {
             "type": "string"

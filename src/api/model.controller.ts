@@ -1,13 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common'
 import type { z } from 'zod'
 import {
   createAttribute, createDocumentType, createLocale, deleteAttribute, deleteDocumentType, deleteLocale, getAttribute,
   getDocumentType, listAttributes, listChannels, listDocumentTypes, listLocales, patchAttribute, patchDocumentType, patchLocale
 } from '../datamodel.ts'
 import type { Tenant } from '../db.ts'
-import { listPurges, runPurges } from '../purge.ts'
+import { listPurges } from '../purge.ts'
+import { enqueue } from '../queue.ts'
 import { Ctx, Public, requireFullAccess, type Pim } from './context.ts'
-import { Jobs } from './jobs.ts'
 import { openApiDocument } from './openapi.ts'
 import {
   AttributeCreate, AttributePatch, DocumentTypeCreate, DocumentTypePatch, LocaleCreate, LocalePatch, Page
@@ -17,9 +17,6 @@ import { Zod } from './zod.pipe.ts'
 /** Modèle de données. Lecture pour tous les jetons, écriture réservée à l'accès complet. */
 @Controller()
 export class ModelController {
-  private readonly jobs: Jobs
-  constructor(@Inject(Jobs) jobs: Jobs) { this.jobs = jobs }
-
   @Public() @Get('health')
   health() { return { status: 'ok' } }
 
@@ -47,7 +44,7 @@ export class ModelController {
   async deleteLocale(@Ctx() pim: Pim, @Param('code') code: string) {
     requireFullAccess(pim)
     await deleteLocale(pim.tenant, code)
-    this.purge(pim.tenant)
+    await purge(pim.tenant)
   }
 
   // ---- Types de document ----
@@ -68,7 +65,7 @@ export class ModelController {
   async patchType(@Ctx() pim: Pim, @Param('code') code: string, @Body(new Zod(DocumentTypePatch)) body: z.infer<typeof DocumentTypePatch>) {
     requireFullAccess(pim)
     const type = await patchDocumentType(pim.tenant, code, body)
-    if (body.attributes) this.purge(pim.tenant)
+    if (body.attributes) await purge(pim.tenant)
     return type
   }
 
@@ -105,7 +102,7 @@ export class ModelController {
   async deleteAttribute(@Ctx() pim: Pim, @Param('code') code: string) {
     requireFullAccess(pim)
     await deleteAttribute(pim.tenant, code)
-    this.purge(pim.tenant)
+    await purge(pim.tenant)
   }
 
   @Get('purges')
@@ -116,8 +113,7 @@ export class ModelController {
 
   @Get('channels')
   channels(@Ctx() pim: Pim) { return listChannels(pim.tenant) }
-
-  private purge(t: Tenant) {
-    this.jobs.track(`${t.code} : effacement de valeurs`, runPurges(t))
-  }
 }
+
+/** Effacements de valeurs : confiés au worker, une seule demande en attente par client. */
+const purge = (t: Tenant) => enqueue('purge', t.code, {}, `purge:${t.code}`)

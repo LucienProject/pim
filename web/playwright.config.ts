@@ -14,6 +14,11 @@ export default defineConfig({
       command: 'node --enable-source-maps ../dist/api/main.js', url: `${API}/v1/health`, reuseExistingServer: false,
       env: { PORT: '3999', PIM_PREFIX: 'pimweb', PIM_EXPORTS: 'e2e/.state/exports', PIM_IMPORTS: 'e2e/.state/imports' }
     },
+    {
+      // Worker : exports, imports et effacements. Il n'écoute aucun port : rien à attendre.
+      command: 'node ../src/cli.ts worker',
+      env: { PIM_PREFIX: 'pimweb', PIM_EXPORTS: 'e2e/.state/exports', PIM_IMPORTS: 'e2e/.state/imports' }
+    },
     { command: 'npx vite preview --port 4999 --strictPort --host 127.0.0.1', url: 'http://127.0.0.1:4999', env: { PIM_API: API } }
   ]
 })

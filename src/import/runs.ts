@@ -76,7 +76,7 @@ export async function createImport(t: Tenant, o: { source: string; fileName: str
 export async function updateImport(t: Tenant, id: number, patch: { mapping?: Mapping; options?: Options }): Promise<ImportView> {
   return withTenant(t, async (c) => {
     const r = await lock(c, id)
-    if (r.status === 'running') throw new ConflictError(`import ${id} en cours`)
+    if (r.status === 'running' || r.status === 'queued') throw new ConflictError(`import ${id} en cours`)
     const model = await loadModel(c)
     const options = { ...r.options, ...patch.options }
     checkOptions(model, options)
@@ -95,23 +95,36 @@ export async function updateImport(t: Tenant, id: number, patch: { mapping?: Map
   })
 }
 
-/** Passe l'import en cours (refusé s'il l'est déjà) et efface le rapport précédent. */
+/** Met l'import en attente du worker (refusé s'il est déjà demandé) et efface le rapport précédent. */
 export async function beginImport(t: Tenant, id: number, dryRun: boolean): Promise<void> {
   await withTenant(t, async (c) => {
     const r = await lock(c, id)
-    if (r.status === 'running') throw new ConflictError(`import ${id} déjà en cours`)
+    if (r.status === 'running' || r.status === 'queued') throw new ConflictError(`import ${id} déjà en cours`)
     const model = await loadModel(c)
     checkOptions(model, r.options)
     checkMapping(model, r.kind, r.analysis.header, r.mapping)
     await c.query('DELETE FROM import_error WHERE run_id = $1', [id])
-    await c.query(`UPDATE import_run SET status = 'running', dry_run = $2, counts = $3, error = NULL, started_at = now(), finished_at = NULL WHERE id = $1`,
-      [id, dryRun, { rows: 0, created: 0, updated: 0, unchanged: 0, failed: 0 } satisfies Counts])
+    await c.query(`UPDATE import_run SET status = 'queued', dry_run = $2, counts = $3, error = NULL, started_at = NULL, finished_at = NULL WHERE id = $1`,
+      [id, dryRun, EMPTY])
   })
 }
 
-/** Exécute un import déjà passé en cours. Des lignes en erreur n'empêchent pas « done » ; « failed » = fichier illisible ou panne. */
-export async function executeImport(t: Tenant, id: number): Promise<Counts> {
-  const r = await withTenant(t, (c) => lock(c, id))
+const EMPTY: Counts = { rows: 0, created: 0, updated: 0, unchanged: 0, failed: 0 }
+
+/**
+ * Exécute un import demandé. Des lignes en erreur n'empêchent pas « done » ; « failed » = fichier illisible ou panne.
+ * Rejouable : un import interrompu (worker arrêté) repart du début, rapport remis à zéro ; les lignes déjà
+ * enregistrées sont alors « inchangées ». Un import déjà terminé n'est pas refait (null).
+ */
+export async function executeImport(t: Tenant, id: number): Promise<Counts | null> {
+  const r = await withTenant(t, async (c) => {
+    const r = await lock(c, id)
+    if (r.status !== 'queued' && r.status !== 'running') return null
+    await c.query('DELETE FROM import_error WHERE run_id = $1', [id])
+    await c.query(`UPDATE import_run SET status = 'running', counts = $2, error = NULL, started_at = now() WHERE id = $1`, [id, EMPTY])
+    return r
+  })
+  if (!r) return null
   const report = new Report(t, id)
   try {
     const sheet = await readSheet(fileOf(t, id, r.format), r.format, csvFormat(r.analysis, r.options))
@@ -131,7 +144,7 @@ export async function executeImport(t: Tenant, id: number): Promise<Counts> {
 
 export async function runImport(t: Tenant, id: number, dryRun = false): Promise<Counts> {
   await beginImport(t, id, dryRun)
-  return executeImport(t, id)
+  return (await executeImport(t, id))!
 }
 
 export async function getImport(t: Tenant, id: number): Promise<ImportView> {

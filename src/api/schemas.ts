@@ -146,9 +146,9 @@ export const Category = z.object({
   labels: z.record(z.string(), z.string()), type: z.string().nullable(), values: storedValues.optional(), translations: storedTranslations.optional()
 })
 export const Channel = z.object({ code: z.string() })
-export const Job = z.object({ id: z.number().int(), status: z.literal('running'), href: z.string() })
+export const Job = z.object({ id: z.number().int(), status: z.literal('queued').describe('confié au worker'), href: z.string() })
 export const Export = z.object({
-  id: z.number().int(), channel: z.string(), status: z.enum(['running', 'done', 'failed']), startedAt: date, finishedAt: date.nullable(),
+  id: z.number().int(), channel: z.string(), status: z.enum(['queued', 'running', 'done', 'failed']), startedAt: date, finishedAt: date.nullable(),
   report: z.record(z.string(), z.unknown()).nullable().describe('compteurs et durées, ou { error } en cas d’échec'),
   file: z.string().nullable()
 })
@@ -156,7 +156,7 @@ const RowError = z.object({ line: z.number().int(), column: z.string().optional(
 const Counts = z.object({ rows: z.number().int(), created: z.number().int(), updated: z.number().int(), unchanged: z.number().int(), failed: z.number().int() })
 export const Import = z.object({
   id: z.number().int(), kind: z.enum(['products', 'categories']), fileName: z.string(), format: z.enum(['csv', 'xlsx']),
-  status: z.enum(['draft', 'running', 'done', 'failed']), dryRun: z.boolean(),
+  status: z.enum(['draft', 'queued', 'running', 'done', 'failed']), dryRun: z.boolean(),
   analysis: z.object({
     header: z.array(z.string()), separator: z.string().optional(), encoding: z.string().optional(),
     samples: z.array(z.array(z.string())), unknown: z.array(z.string())

@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util'
 import { exportChannel } from './exporter.ts'
 import { drainOutbox, reindex } from './indexer.ts'
 import { runPurges } from './purge.ts'
+import { startWorker } from './worker.ts'
 import { recentMails } from './mail.ts'
 import { createAdmin } from './users.ts'
 import { randomBytes } from 'node:crypto'
@@ -109,6 +110,15 @@ try {
     case 'mails':
       for (const m of (await recentMails()).reverse()) console.log(`${m.created_at.toISOString()}  ${m.recipient} — ${m.subject}\n${m.body}\n`)
       break
+    case 'worker': {
+      // Tourne jusqu'à SIGTERM/SIGINT : cesse alors de prendre des tâches et termine celles en cours.
+      const worker = await startWorker()
+      console.log(`worker ${worker.id} prêt`)
+      await new Promise<void>((resolve) => { process.once('SIGTERM', resolve); process.once('SIGINT', resolve) })
+      console.log('arrêt : fin des tâches en cours…')
+      await worker.stop()
+      break
+    }
     case 'purge': console.log(`${await runPurges(await tenant())} produit(s) modifié(s) par les effacements en attente`); break
     case 'export': {
       if (a.format !== 'jsonl' && a.format !== 'csv') throw new Error('--format : jsonl ou csv')
