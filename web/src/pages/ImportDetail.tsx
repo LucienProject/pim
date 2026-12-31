@@ -9,7 +9,7 @@ import { StatusBadge } from '../components/Status'
 
 type Options = NonNullable<Import['options']>
 const FIELDS: Record<Import['kind'], [string, string][]> = {
-  products: [['code', 'Code produit'], ['type', 'Type'], ['category', 'Nœud interne']],
+  products: [['code', 'Code produit'], ['type', 'Type'], ['category', 'Nœud interne'], ['parent', 'Produit parent (variantes)'], ['active', 'Active (variantes)']],
   categories: [['code', 'Code du nœud'], ['parent', 'Parent'], ['position', 'Position'], ['active', 'Actif'], ['type', 'Type du nœud'], ['label', 'Libellé']]
 }
 
@@ -33,8 +33,8 @@ export function ImportDetail() {
   useEffect(() => { if (run.data && run.data.status !== 'running' && run.data.status !== 'queued') { setMapping(run.data.mapping); setOptions(run.data.options) } }, [run.data?.status, run.data?.id])
 
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
-  // Types de lien des types de produit (ou de nœud, selon l'import) : cibles possibles d'une colonne link[…].
-  const kindTypes = types.filter((x) => x.kind === (run.data?.kind === 'categories' ? 'category' : 'product'))
+  // Types de lien des types de produit et de variante (ou de nœud, selon l'import) : cibles possibles d'une colonne link[…].
+  const kindTypes = types.filter((x) => run.data?.kind === 'categories' ? x.kind === 'category' : x.kind !== 'category')
   const details = useQueries({ queries: kindTypes.map((x) => ({
     queryKey: ['document-type', x.code], staleTime: 5 * 60_000,
     queryFn: () => unwrap(api.GET('/document-types/{code}', { params: { path: { code: x.code } } }))
@@ -162,7 +162,7 @@ export function ImportDetail() {
             <Stack gap="sm">
               <Text fw={600}>Options</Text>
               {r.kind === 'products' && <Select label="Type des produits créés" description="Si le fichier n'a pas de colonne type" clearable disabled={running}
-                data={types.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t) }))} value={options.type ?? null}
+                data={types.filter((t) => t.kind !== 'category').map((t) => ({ value: t.code, label: `${labelOf(t)}${t.kind === 'variant' ? ' (variantes)' : ''}` }))} value={options.type ?? null}
                 onChange={(v) => setOptions({ ...options, type: v ?? undefined })} />}
               <Select label="Cellules vides" disabled={running} allowDeselect={false} value={options.emptyValues ?? 'ignore'}
                 data={[{ value: 'ignore', label: 'Ne rien changer' }, { value: 'erase', label: 'Effacer la valeur' }]}

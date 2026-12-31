@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, NumberInput, SegmentedControl, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconArrowRight, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery } from '@tanstack/react-query'
@@ -15,6 +15,8 @@ export function Products() {
   const [params, setParams] = useSearchParams()
   const category = params.get('category')
   const type = params.get('type')
+  // Produits (par défaut) ou variantes : les variantes n'ont pas de nœud, elles suivent leur produit.
+  const kind = params.get('kind') === 'variant' ? 'variant' : 'product'
   const completeness = params.get('completeness')
   const completenessLocale = params.get('clocale') ?? 'fr_FR'
   const minimum = Number(params.get('min') ?? 100)
@@ -31,7 +33,7 @@ export function Products() {
 
   const filter = useMemo((): Filter | undefined => {
     const all: Filter[] = []
-    if (category) all.push({ category })
+    if (category && kind === 'product') all.push({ category })
     if (type) all.push({ type })
     if (type && completeness) all.push({ completeness, type, locale: completenessLocale, min: minimum })
     for (const c of applied) {
@@ -41,12 +43,12 @@ export function Products() {
       all.push({ attr: a.code, op: 'eq', value })
     }
     return all.length ? { all } : undefined
-  }, [category, type, applied, filterable, completeness, completenessLocale, minimum])
+  }, [category, type, applied, filterable, completeness, completenessLocale, minimum, kind])
 
   const results = useInfiniteQuery({
-    queryKey: ['search', filter],
+    queryKey: ['search', filter, kind],
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => unwrap(api.POST('/products/search', { body: { filter, size: 100, ...(pageParam ? { after: pageParam } : {}) } })),
+    queryFn: ({ pageParam }) => unwrap(api.POST('/products/search', { body: { filter, kind, size: 100, ...(pageParam ? { after: pageParam } : {}) } })),
     getNextPageParam: (last) => last.next ?? undefined
   })
   const items = results.data?.pages.flatMap((p) => p.items) ?? []
@@ -69,7 +71,11 @@ export function Products() {
   return (
     <Stack>
       <Group justify="space-between">
-        <Title order={2}>Produits</Title>
+        <Group>
+          <Title order={2}>Produits</Title>
+          <SegmentedControl aria-label="Produits ou variantes" value={kind} data={[{ value: 'product', label: 'Produits' }, { value: 'variant', label: 'Variantes' }]}
+            onChange={(v) => { const next = new URLSearchParams(params); next.delete('type'); next.delete('completeness'); if (v === 'variant') next.set('kind', v); else next.delete('kind'); setParams(next) }} />
+        </Group>
         <Group component="form" onSubmit={open} gap="xs">
           <TextInput placeholder="Code produit" value={code} onChange={(e) => setCode(e.currentTarget.value)} aria-label="Ouvrir un produit par son code" />
           <Button type="submit" variant="light" rightSection={<IconArrowRight size={16} />}>Ouvrir</Button>
@@ -78,9 +84,9 @@ export function Products() {
       <Card withBorder>
         <Stack gap="sm">
           <Group grow align="flex-end">
-            <CategorySelect label="Branche" placeholder="Toute l'arborescence" value={category} onChange={(v) => set('category', v)} />
+            {kind === 'product' && <CategorySelect label="Branche" placeholder="Toute l'arborescence" value={category} onChange={(v) => set('category', v)} />}
             <Select label="Type" placeholder="Tous les types" clearable value={type} onChange={(v) => set('type', v)}
-              data={types.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t) }))} />
+              data={types.filter((t) => t.kind === kind).map((t) => ({ value: t.code, label: labelOf(t) }))} />
           </Group>
           {type && !!typeDetail.data?.completeness.length && (
             <Group grow align="flex-end">
@@ -115,15 +121,16 @@ export function Products() {
 
       {results.error && <Alert color="red">{results.error.message}</Alert>}
       <Group justify="space-between">
-        <Text c="dimmed" size="sm">{results.data ? `${results.data.pages[0]!.total.toLocaleString('fr-FR')} produits` : 'Recherche…'}</Text>
+        <Text c="dimmed" size="sm">{results.data ? `${results.data.pages[0]!.total.toLocaleString('fr-FR')} ${kind === 'variant' ? 'variantes' : 'produits'}` : 'Recherche…'}</Text>
       </Group>
       <Table striped highlightOnHover>
-        <Table.Thead><Table.Tr><Table.Th>Code</Table.Th><Table.Th>Nœud</Table.Th><Table.Th>Version</Table.Th></Table.Tr></Table.Thead>
+        <Table.Thead><Table.Tr><Table.Th>Code</Table.Th><Table.Th>{kind === 'variant' ? 'Produit' : 'Nœud'}</Table.Th><Table.Th>Version</Table.Th></Table.Tr></Table.Thead>
         <Table.Tbody>
           {items.map((p) => (
             <Table.Tr key={p.code}>
               <Table.Td><Anchor component={Link} to={`/products/${encodeURIComponent(p.code)}`} ff="monospace">{p.code}</Anchor></Table.Td>
-              <Table.Td>{p.category ? <Text size="sm">{pathOf.get(p.category) ?? p.category}</Text> : <Badge variant="light" color="gray">non rangé</Badge>}</Table.Td>
+              <Table.Td>{p.parent ? <Anchor component={Link} to={`/products/${encodeURIComponent(p.parent)}`} ff="monospace" size="sm">{p.parent}</Anchor>
+                : p.category ? <Text size="sm">{pathOf.get(p.category) ?? p.category}</Text> : <Badge variant="light" color="gray">non rangé</Badge>}</Table.Td>
               <Table.Td>{p.version}</Table.Td>
             </Table.Tr>
           ))}

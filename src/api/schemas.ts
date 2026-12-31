@@ -13,11 +13,18 @@ const values = {
 const links = z.record(z.string(), z.array(z.string()).max(1000))
   .describe('par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type')
 export const ProductCreate = z.strictObject({
-  code: z.string().min(1).max(255), type: z.string(), category: z.string().nullable().optional(), links: links.optional(), ...values
+  code: z.string().min(1).max(255),
+  type: z.string().optional().describe('obligatoire pour un produit ; pour une variante, le type de variante du parent par défaut'),
+  category: z.string().nullable().optional(), links: links.optional(),
+  parent: z.string().optional().describe('crée une variante de ce produit, en dernière position'),
+  active: z.boolean().optional().describe('variantes seulement ; true par défaut'),
+  ...values
 })
 export const ProductPatch = z.strictObject({
   category: z.string().nullable().optional(),
   links: links.optional(),
+  parent: z.string().optional().describe('variantes seulement : rattache la variante à un autre produit, en dernière position'),
+  active: z.boolean().optional().describe('variantes seulement'),
   /** Version lue avant modification : 409 si le produit a changé depuis. */
   version: z.number().int().positive().optional(),
   ...values
@@ -41,6 +48,7 @@ export const Filter: z.ZodType<CodeFilter> = z.lazy(() => z.union([
 ]))
 export const Search = z.strictObject({
   filter: Filter.optional(),
+  kind: z.enum(['product', 'variant', 'all']).optional().describe('produits (par défaut), variantes, ou les deux'),
   size: z.number().int().min(1).max(1000).optional(),
   /** Curseur renvoyé par la page précédente (`next`). */
   after: z.string().regex(/^\d+$/).optional()
@@ -59,7 +67,8 @@ export const ExportStart = z.strictObject({
 
 // ---- Modèle de données ----
 const dataType = z.enum(['text', 'option', 'options', 'number', 'boolean', 'date']).describe('options = choix multiple dans une liste')
-const kind = z.enum(['product', 'category'])
+const kind = z.enum(['product', 'category', 'variant'])
+const variantType = z.string().nullable().optional().describe('types de produit : type de variante accepté (nature « variant »), ou null')
 const Labels = z.record(z.string(), z.string().max(255)).describe('libellé par code de langue')
 const bound = z.union([z.number(), z.string()]).nullable().optional()
 export const Rules = z.strictObject({
@@ -94,12 +103,13 @@ export const AttributeCreate = z.strictObject({
 })
 export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional(), rules: Rules.optional() })
 export const DocumentTypeCreate = z.strictObject({
-  code: z.string(), kind: kind.optional(), labels: Labels.optional(), groups: z.array(Group).optional(),
+  code: z.string(), kind: kind.optional(), labels: Labels.optional(), variantType, groups: z.array(Group).optional(),
   attributes: z.array(AttributeEntry).max(2000).optional(), completeness: z.array(CompletenessInput).optional(),
   linkTypes: z.array(LinkTypeInput).optional()
 })
 export const DocumentTypePatch = z.strictObject({
   labels: Labels.optional(),
+  variantType: variantType.describe('ne change plus une fois des variantes créées'),
   groups: z.array(Group).optional().describe('liste complète et ordonnée : un groupe absent est supprimé, ses attributs restent sans groupe'),
   attributes: z.array(AttributeEntry).max(2000).optional()
     .describe('liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan'),
@@ -170,25 +180,36 @@ const date = z.string().describe('date ISO 8601')
 
 export const Product = z.object({
   code: z.string(), type: z.string(), category: z.string().nullable(), categoryPath: z.string().nullable(),
-  version: z.number().int(), updatedAt: date, values: storedValues, translations: storedTranslations,
+  version: z.number().int(), updatedAt: date,
+  parent: z.string().nullable().describe('produit parent d’une variante ; null pour un produit'),
+  position: z.number().int().nullable().describe('variante : position parmi celles du parent'),
+  active: z.boolean(), variants: z.number().int().describe('nombre de variantes d’un produit'),
+  values: storedValues, translations: storedTranslations,
   links: z.record(z.string(), z.array(z.string())).describe('codes liés, par type de lien'),
   completeness: z.record(z.string(), z.record(z.string(), z.object({
     percent: z.number().int(), missing: z.array(z.string()),
     missingLinks: z.array(z.object({ type: z.string(), have: z.number().int(), need: z.number().int() }))
   }))).describe('par complétude puis par langue : pourcentage rempli, attributs manquants et liens insuffisants')
 })
+export const VariantPage = z.strictObject({
+  offset: z.coerce.number().int().min(0).optional(), limit: z.coerce.number().int().min(1).max(500).optional()
+})
+export const VariantOrder = z.strictObject({
+  codes: z.array(z.string()).max(10_000).describe('variantes à placer en tête, dans cet ordre ; les autres suivent dans leur ordre actuel')
+})
+export const VariantList = z.object({ total: z.number().int(), items: z.array(Product) })
 export const SearchResult = z.object({
   total: z.number().int(),
-  items: z.array(z.object({ code: z.string(), version: z.number().int(), category: z.string().nullable() })),
+  items: z.array(z.object({ code: z.string(), version: z.number().int(), category: z.string().nullable(), parent: z.string().nullable() })),
   next: z.string().nullable().describe('à renvoyer dans `after` pour la page suivante ; null à la dernière page')
 })
 export const Locale = z.object({ code: z.string(), fallback: z.string().nullable() })
-export const DocumentTypeSummary = z.object({ code: z.string(), kind, labels: Labels, attributes: z.number().int() })
+export const DocumentTypeSummary = z.object({ code: z.string(), kind, labels: Labels, variantType: z.string().nullable(), attributes: z.number().int() })
 const StoredRules = z.object({ maxLength: z.number().int().optional(), decimals: z.number().int().optional(), min: z.union([z.number(), z.string()]).optional(), max: z.union([z.number(), z.string()]).optional() })
 export const Attribute = z.object({ code: z.string(), dataType, localizable: z.boolean(), filterable: z.boolean(), labels: Labels, rules: StoredRules })
 export const AttributeDetail = Attribute.extend({ types: z.array(z.string()) })
 export const DocumentType = z.object({
-  code: z.string(), kind, labels: Labels,
+  code: z.string(), kind, labels: Labels, variantType: z.string().nullable(),
   groups: z.array(z.object({ code: z.string(), labels: Labels, parent: z.string().nullable() })),
   completeness: z.array(z.object({ code: z.string(), labels: Labels, attributes: z.array(z.string()), links: z.array(z.object({ type: z.string(), minimum: z.number().int() })) })),
   linkTypes: z.array(z.object({

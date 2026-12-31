@@ -13,7 +13,7 @@ type Purge = {
   id: number; attribute_id: number | null; document_type_id: number | null; locale_id: number | null
   /** Une seule valeur de liste à retirer (attribut option ou options), sinon tout l'attribut. */
   option_code: string | null
-  description: string; cursor: number; kind: 'product' | 'category' | null
+  description: string; cursor: number; kind: 'product' | 'category' | 'variant' | null
 }
 
 // Retire la valeur $3 de l'attribut $2 : clé effacée pour un choix simple, élément retiré d'un choix

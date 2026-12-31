@@ -18,6 +18,9 @@ const typeName = (t: Attribute['dataType']) => DATA_TYPES.find((d) => d.value ==
 const fail = (e: Error) => notifications.show({ color: 'red', message: e.message, autoClose: false })
 
 /** Après une modification du modèle : tout ce qui en dépend est relu. */
+/** Ce que décrit un type de document. */
+const KIND_LABEL = { product: 'produits', category: 'nœuds', variant: 'variantes' } as const
+
 function useRefresh() {
   const queries = useQueryClient()
   return () => {
@@ -324,7 +327,7 @@ function Types({ locale }: { locale: string }) {
         <Stack gap={4}>
           {types.map((t) => (
             <NavLink component="button" key={t.code} active={t.code === selected} onClick={() => setSelected(t.code)} label={labelOf(t, locale)}
-              description={`${t.code} · ${t.kind === 'product' ? 'produits' : 'nœuds'} · ${t.attributes} attributs`} />
+              description={`${t.code} · ${KIND_LABEL[t.kind]}${t.variantType ? ` (variantes ${t.variantType})` : ''} · ${t.attributes} attributs`} />
           ))}
           <Button variant="light" mt="sm" onClick={add.open}>Nouveau type</Button>
         </Stack>
@@ -349,6 +352,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   const type = useDocumentType(code)
   const { data: attributes = [] } = useAttributes()
   const [label, setLabel] = useState('')
+  const [variantType, setVariantType] = useState<string | null>(null)
   const [list, setList] = useState<string[]>([])
   const [groupOf, setGroupOf] = useState<Record<string, string | null>>({})
   const [groups, setGroups] = useState<GroupDraft[]>([])
@@ -360,6 +364,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   const reset = () => {
     const d = type.data!
     setLabel(d.labels[locale] ?? '')
+    setVariantType(d.variantType)
     setList(d.attributes.map((a) => a.code))
     setGroupOf(Object.fromEntries(d.attributes.map((a) => [a.code, a.group])))
     setGroups(d.groups.map((g) => ({ code: g.code, labels: g.labels, label: g.labels[locale] ?? '', parent: g.parent })))
@@ -384,6 +389,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   const withLabel = (d: Draft) => ({ code: d.code, labels: { ...d.labels, [locale]: d.label } })
   const body = () => ({
     labels: { ...type.data!.labels, [locale]: label },
+    ...(type.data!.kind === 'product' ? { variantType } : {}),
     groups: groups.map((g) => ({ ...withLabel(g), parent: g.parent })),
     attributes: list.map((c) => ({ code: c, group: groups.some((g) => g.code === groupOf[c]) ? groupOf[c]! : null })),
     linkTypes: linkTypes.map((l) => ({ ...withLabel(l), target: l.target, targetType: l.target === 'product' ? l.targetType : null, maxItems: l.maxItems })),
@@ -396,6 +402,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     const d = type.data!
     return {
       labels: { ...d.labels, [locale]: d.labels[locale] ?? '' },
+      ...(d.kind === 'product' ? { variantType: d.variantType } : {}),
       groups: d.groups.map((g) => ({ code: g.code, labels: { ...g.labels, [locale]: g.labels[locale] ?? '' }, parent: g.parent })),
       attributes: d.attributes.map((a) => ({ code: a.code, group: a.group })),
       linkTypes: d.linkTypes.map((l) => ({ code: l.code, labels: { ...l.labels, [locale]: l.labels[locale] ?? '' }, target: l.target, targetType: l.targetType, maxItems: l.maxItems })),
@@ -442,7 +449,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     set(next)
   }
   const submit = () => {
-    if (removed.length && !confirm(`${removed.length} attribut(s) retiré(s) du type (${removed.slice(0, 5).join(', ')}${removed.length > 5 ? '…' : ''}) : leurs valeurs seront effacées des ${type.data!.kind === 'product' ? 'produits' : 'nœuds'} de ce type. Continuer ?`)) return
+    if (removed.length && !confirm(`${removed.length} attribut(s) retiré(s) du type (${removed.slice(0, 5).join(', ')}${removed.length > 5 ? '…' : ''}) : leurs valeurs seront effacées des ${KIND_LABEL[type.data!.kind]} de ce type. Continuer ?`)) return
     save.mutate()
   }
 
@@ -453,9 +460,16 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
       <Stack>
         <Group justify="space-between">
           <Title order={4} ff="monospace">{code}</Title>
-          <Badge variant="light">{type.data.kind === 'product' ? 'produits' : 'nœuds'}</Badge>
+          <Badge variant="light">{KIND_LABEL[type.data.kind]}</Badge>
         </Group>
-        <TextInput label={`Libellé (${locale})`} value={label} onChange={(e) => setLabel(e.currentTarget.value)} />
+        <Group grow align="flex-end">
+          <TextInput label={`Libellé (${locale})`} value={label} onChange={(e) => setLabel(e.currentTarget.value)} />
+          {type.data.kind === 'product' && (
+            <Select label="Variantes acceptées" placeholder="Aucune" clearable value={variantType} onChange={setVariantType}
+              description="Type de variante des produits de ce type ; ne change plus une fois des variantes créées"
+              data={allTypes.filter((t) => t.kind === 'variant').map((t) => ({ value: t.code, label: labelOf(t, locale) }))} />
+          )}
+        </Group>
         <Tabs defaultValue="attributes">
           <Tabs.List>
             <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>
@@ -542,7 +556,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
                     data={[{ value: 'asset', label: 'Médias' }, { value: 'product', label: 'Produits' }]}
                     onChange={(v) => v && setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, target: v as 'product' | 'asset' } : x)))} />
                   <Select size="xs" w={150} clearable placeholder="Tous les types" disabled={l.target !== 'product'} value={l.targetType} aria-label={`Type cible du lien ${l.code}`}
-                    data={allTypes.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t, locale) }))}
+                    data={allTypes.filter((t) => t.kind !== 'category').map((t) => ({ value: t.code, label: `${labelOf(t, locale)}${t.kind === 'variant' ? ' (variantes)' : ''}` }))}
                     onChange={(v) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, targetType: v } : x)))} />
                   <NumberInput size="xs" w={90} min={1} placeholder="max" value={l.maxItems ?? ''} aria-label={`Maximum de liens ${l.code}`}
                     onChange={(v) => setLinkTypes(linkTypes.map((x) => (x.code === l.code ? { ...x, maxItems: v === '' ? null : Number(v) } : x)))} />
@@ -616,7 +630,7 @@ function NewItem({ what, taken, locale, onAdd }: { what: 'groupe' | 'complétude
 
 function NewType({ opened, locale, onClose, onCreated }: { opened: boolean; locale: string; onClose: () => void; onCreated: (code: string) => void }) {
   const refresh = useRefresh()
-  const [form, setForm] = useState({ code: '', label: '', kind: 'product' as 'product' | 'category' })
+  const [form, setForm] = useState({ code: '', label: '', kind: 'product' as 'product' | 'category' | 'variant' })
   useEffect(() => { if (opened) setForm({ code: '', label: '', kind: 'product' }) }, [opened])
   const create = useMutation({
     mutationFn: () => unwrap(api.POST('/document-types', { body: { code: form.code, kind: form.kind, labels: form.label ? { [locale]: form.label } : {} } })),
@@ -629,7 +643,7 @@ function NewType({ opened, locale, onClose, onCreated }: { opened: boolean; loca
         <TextInput label="Code" required value={form.code} onChange={(e) => setForm({ ...form, code: e.currentTarget.value })} />
         <TextInput label={`Libellé (${locale})`} value={form.label} onChange={(e) => setForm({ ...form, label: e.currentTarget.value })} />
         <Select label="Nature" allowDeselect={false} value={form.kind} onChange={(v) => v && setForm({ ...form, kind: v as typeof form.kind })}
-          data={[{ value: 'product', label: 'Produits' }, { value: 'category', label: "Nœuds de l'arborescence" }]} />
+          data={[{ value: 'product', label: 'Produits' }, { value: 'variant', label: 'Variantes de produits' }, { value: 'category', label: "Nœuds de l'arborescence" }]} />
         <Group justify="flex-end"><Button loading={create.isPending} disabled={!form.code} onClick={() => create.mutate()}>Créer</Button></Group>
       </Stack>
     </Modal>

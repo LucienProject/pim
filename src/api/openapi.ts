@@ -3,7 +3,7 @@
 import { z } from 'zod'
 import * as S from './schemas.ts'
 
-type Method = 'get' | 'post' | 'patch' | 'delete'
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 type Body = z.ZodType | 'file'
 /** Réponse : un schéma JSON, null (pas de contenu), ou un fichier. */
 type Response = z.ZodType | null | 'zip' | 'csv' | 'binary'
@@ -77,7 +77,9 @@ export const ROUTES: Route[] = [
   { method: 'post', path: '/products', summary: 'Créer un produit', tag: 'Produits', body: S.ProductCreate, responses: { 201: S.Product, 409: S.ApiError, 422: S.ApiError } },
   { method: 'get', path: '/products/{code}', summary: 'Lire un produit', tag: 'Produits', responses: { 200: S.Product, 404: S.ApiError } },
   { method: 'patch', path: '/products/{code}', summary: 'Modifier un produit', tag: 'Produits', body: S.ProductPatch, responses: { 200: S.Product, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
-  { method: 'delete', path: '/products/{code}', summary: 'Supprimer un produit', tag: 'Produits', responses: { 204: null, 404: S.ApiError } },
+  { method: 'delete', path: '/products/{code}', summary: 'Supprimer un produit et ses variantes, ou une variante', tag: 'Produits', responses: { 204: null, 404: S.ApiError } },
+  { method: 'get', path: '/products/{code}/variants', summary: "Variantes d'un produit, dans l'ordre", tag: 'Produits', query: S.VariantPage, responses: { 200: S.VariantList, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'put', path: '/products/{code}/variants/order', summary: "Réordonner les variantes d'un produit", tag: 'Produits', body: S.VariantOrder, responses: { 200: z.array(z.string()), 404: S.ApiError, 422: S.ApiError } },
 
   { method: 'get', path: '/categories', summary: "Nœuds de l'arborescence interne", tag: 'Arborescence', responses: { 200: z.array(S.Category) } },
   { method: 'post', path: '/categories', summary: 'Créer un nœud', tag: 'Arborescence', body: S.CategoryCreate, responses: { 201: S.Category, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },

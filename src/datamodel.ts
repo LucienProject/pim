@@ -2,7 +2,7 @@
 import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
-import { loadModel, type DataType, type Model, type Rules } from './model.ts'
+import { loadModel, type DataType, type Model, type Rules, type TypeKind } from './model.ts'
 
 export type Labels = Record<string, string>
 export type LocaleView = { code: string; fallback: string | null }
@@ -16,7 +16,9 @@ export const MAX_GROUP_DEPTH = 3
 export type CompletenessView = { code: string; labels: Labels; attributes: string[]; links: { type: string; minimum: number }[] }
 export type LinkTypeView = { code: string; labels: Labels; target: 'product' | 'asset'; targetType: string | null; maxItems: number | null }
 export type DocumentTypeView = {
-  code: string; kind: 'product' | 'category'; labels: Labels
+  code: string; kind: TypeKind; labels: Labels
+  /** Type des variantes acceptées (types de produit seulement), ou null. */
+  variantType: string | null
   groups: GroupView[]; completeness: CompletenessView[]; linkTypes: LinkTypeView[]; attributes: TypeAttributeView[]
 }
 export type OptionView = { code: string; labels: Labels }
@@ -40,9 +42,10 @@ export async function listLocales(t: Tenant): Promise<LocaleView[]> {
 }
 
 export async function listDocumentTypes(t: Tenant) {
-  return withTenant(t, async (c) => (await c.query<{ code: string; kind: string; labels: Labels; attributes: number }>(
-    `SELECT d.code, d.kind, d.labels, count(a.attribute_id)::int AS attributes FROM document_type d
-     LEFT JOIN document_type_attribute a ON a.document_type_id = d.id GROUP BY d.id ORDER BY d.id`)).rows)
+  return withTenant(t, async (c) => (await c.query<{ code: string; kind: TypeKind; labels: Labels; variantType: string | null; attributes: number }>(
+    `SELECT d.code, d.kind, d.labels, v.code AS "variantType", count(a.attribute_id)::int AS attributes FROM document_type d
+     LEFT JOIN document_type v ON v.id = d.variant_type_id
+     LEFT JOIN document_type_attribute a ON a.document_type_id = d.id GROUP BY d.id, v.code ORDER BY d.id`)).rows)
 }
 
 export async function getDocumentType(t: Tenant, code: string): Promise<DocumentTypeView> {
@@ -50,8 +53,9 @@ export async function getDocumentType(t: Tenant, code: string): Promise<Document
 }
 
 async function readType(c: pg.ClientBase, code: string): Promise<DocumentTypeView> {
-  const { rows: [d] } = await c.query<{ id: number; code: string; kind: 'product' | 'category'; labels: Labels }>(
-    'SELECT id, code, kind, labels FROM document_type WHERE code = $1', [code])
+  const { rows: [d] } = await c.query<{ id: number; code: string; kind: TypeKind; labels: Labels; variantType: string | null }>(
+    `SELECT d.id, d.code, d.kind, d.labels, v.code AS "variantType" FROM document_type d
+     LEFT JOIN document_type v ON v.id = d.variant_type_id WHERE d.code = $1`, [code])
   if (!d) throw new NotFoundError(`type de document « ${code} » introuvable`)
   const { rows } = await c.query<TypeAttributeView>(
     `SELECT ${ATTRIBUTE}, g.code AS "group" FROM document_type_attribute t
@@ -71,7 +75,7 @@ async function readType(c: pg.ClientBase, code: string): Promise<DocumentTypeVie
   const linkTypes = await c.query<LinkTypeView>(
     `SELECT l.code, l.labels, l.target, t.code AS "targetType", l.max_items AS "maxItems"
      FROM link_type l LEFT JOIN document_type t ON t.id = l.target_type_id WHERE l.document_type_id = $1 ORDER BY l.position, l.id`, [d.id])
-  return { code: d.code, kind: d.kind, labels: d.labels, groups: groups.rows, completeness: completeness.rows, linkTypes: linkTypes.rows, attributes: rows }
+  return { code: d.code, kind: d.kind, labels: d.labels, variantType: d.variantType, groups: groups.rows, completeness: completeness.rows, linkTypes: linkTypes.rows, attributes: rows }
 }
 
 /** Attributs du client par pages, dans l'ordre de création. */
@@ -281,7 +285,7 @@ export async function deleteOption(t: Tenant, attribute: string, option: string)
       if (!set.has(a.id)) continue
       const type = model.types.get(typeId)!
       await c.query('INSERT INTO value_purge (attribute_id, document_type_id, option_code, description) VALUES ($1, $2, $3, $4)',
-        [a.id, typeId, option, `valeur « ${option} » de « ${attribute} » supprimée : ${type.kind === 'product' ? 'produits' : 'nœuds'} « ${type.code} »`])
+        [a.id, typeId, option, `valeur « ${option} » de « ${attribute} » supprimée : ${ownersOf(type.kind)} « ${type.code} »`])
     }
   })
 }
@@ -318,7 +322,9 @@ export type GroupInput = Labelled & { parent?: string | null }
 /** Attribut d'un type : son code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe). */
 export type AttributeEntry = string | { code: string; group?: string | null }
 export type DocumentTypeInput = {
-  code: string; kind?: 'product' | 'category'; labels?: Labels
+  code: string; kind?: TypeKind; labels?: Labels
+  /** Type de variante accepté, pour un type de produit. */
+  variantType?: string | null
   groups?: GroupInput[]
   /** Attributs du type, dans l'ordre de la fiche. */
   attributes?: AttributeEntry[]
@@ -331,6 +337,8 @@ export type LinkTypeInput = Labelled & { target: 'product' | 'asset'; targetType
 /** Chaque liste fournie est complète et ordonnée : ce qui en est absent est retiré. */
 export type DocumentTypePatch = {
   labels?: Labels
+  /** Ne change plus une fois des variantes créées. */
+  variantType?: string | null
   groups?: GroupInput[]
   /** Un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan. */
   attributes?: AttributeEntry[]
@@ -343,9 +351,11 @@ export async function createDocumentType(t: Tenant, input: DocumentTypeInput): P
   return editModel(t, async (c, model) => {
     if (!CODE.test(input.code)) throw new InvalidError(`code de type « ${input.code} » invalide : lettres, chiffres et _, en commençant par une lettre`)
     if (model.byCode.types.has(input.code)) throw new ConflictError(`le type « ${input.code} » existe déjà`)
+    const kind = input.kind ?? 'product'
+    if (!['product', 'category', 'variant'].includes(kind)) throw new InvalidError(`nature « ${kind} » inconnue : product, category ou variant`)
     const { rows: [d] } = await c.query<{ id: number }>(
-      'INSERT INTO document_type (code, kind, labels) VALUES ($1, $2, $3) RETURNING id',
-      [input.code, input.kind ?? 'product', labelsOf(model, input.labels ?? {})])
+      'INSERT INTO document_type (code, kind, labels, variant_type_id) VALUES ($1, $2, $3, $4) RETURNING id',
+      [input.code, kind, labelsOf(model, input.labels ?? {}), variantTypeOf(model, kind, input.variantType ?? null)])
     const groups = await setGroups(c, model, d!.id, input.groups ?? [])
     await setAttributes(c, d!.id, entriesOf(model, input.attributes ?? []), groups)
     if (input.linkTypes) await setLinkTypes(c, model, d!.id, input.linkTypes, 'modèle')
@@ -358,6 +368,14 @@ export async function patchDocumentType(t: Tenant, code: string, patch: Document
   return editModel(t, async (c, model) => {
     const d = typeOf(model, code)
     if (patch.labels) await c.query('UPDATE document_type SET labels = $2 WHERE id = $1', [d.id, labelsOf(model, patch.labels)])
+    if (patch.variantType !== undefined) {
+      const next = variantTypeOf(model, d.kind, patch.variantType)
+      if (next !== d.variantTypeId) {
+        const { rows } = await c.query('SELECT 1 FROM product v JOIN product p ON p.id = v.parent_id WHERE p.document_type_id = $1 LIMIT 1', [d.id])
+        if (rows.length) throw new ConflictError(`le type « ${code} » a des variantes : son type de variante ne change plus`)
+        await c.query('UPDATE document_type SET variant_type_id = $2 WHERE id = $1', [d.id, next])
+      }
+    }
     const groups = patch.groups ? await setGroups(c, model, d.id, patch.groups) : await groupIds(c, d.id)
     if (patch.attributes) {
       const entries = entriesOf(model, patch.attributes)
@@ -391,7 +409,9 @@ export async function deleteDocumentType(t: Tenant, code: string): Promise<void>
     const d = typeOf(model, code)
     const { rows: [used] } = await c.query<{ n: number }>(
       `SELECT (SELECT count(*) FROM product WHERE document_type_id = $1) + (SELECT count(*) FROM category WHERE document_type_id = $1) AS n`, [d.id])
-    if (Number(used!.n) > 0) throw new ConflictError(`le type « ${code} » est utilisé par ${used!.n} produit(s) ou nœud(s)`)
+    if (Number(used!.n) > 0) throw new ConflictError(`le type « ${code} » est utilisé par ${used!.n} ${ownersOf(d.kind)}`)
+    const users = [...model.types.values()].filter((x) => x.variantTypeId === d.id).map((x) => `« ${x.code} »`)
+    if (users.length) throw new ConflictError(`le type « ${code} » est le type de variante de ${users.join(', ')}`)
     await assertUnfiltered(c, 'type', d.id, `le type « ${code} »`)
     await c.query('DELETE FROM document_type_attribute WHERE document_type_id = $1', [d.id])
     await c.query('DELETE FROM document_type WHERE id = $1', [d.id])
@@ -399,6 +419,18 @@ export async function deleteDocumentType(t: Tenant, code: string): Promise<void>
 }
 
 // ---- Outils ----
+
+/** Ce que décrit un type, pour les messages. */
+const ownersOf = (kind: TypeKind) => ({ product: 'produits', category: 'nœuds', variant: 'variantes' })[kind]
+
+/** Type de variante accepté par un type de produit : un type de nature « variante », ou null. */
+function variantTypeOf(model: Model, kind: TypeKind, code: string | null): number | null {
+  if (code === null) return null
+  if (kind !== 'product') throw new InvalidError('seul un type de produit accepte des variantes')
+  const v = model.byCode.types.get(code)
+  if (!v || v.kind !== 'variant') throw new InvalidError(`type de variante « ${code} » inconnu`)
+  return v.id
+}
 
 /**
  * Écriture du modèle, sérialisée par client : un verrou évite que deux modifications simultanées
@@ -414,7 +446,7 @@ async function editModel<T>(t: Tenant, work: (c: pg.ClientBase, model: Model) =>
 async function queueAttributePurge(c: pg.ClientBase, model: Model, attributeId: number, typeId: number, why: string) {
   const type = model.types.get(typeId)!
   await c.query('INSERT INTO value_purge (attribute_id, document_type_id, description) VALUES ($1, $2, $3)',
-    [attributeId, typeId, `${why} : valeurs des ${type.kind === 'product' ? 'produits' : 'nœuds'} « ${type.code} »`])
+    [attributeId, typeId, `${why} : valeurs des ${ownersOf(type.kind)} « ${type.code} »`])
 }
 
 /** Un filtre de nœud de canal qui référence l'élément l'empêche d'être supprimé : l'export échouerait. */
@@ -568,7 +600,7 @@ async function setLinkTypes(c: pg.ClientBase, model: Model, typeId: number, list
     let targetType: number | null = null
     if (x.targetType) {
       const t = model.byCode.types.get(x.targetType)
-      if (x.target !== 'product' || !t || t.kind !== 'product') throw new InvalidError(`type de lien « ${x.code} » : type de produit cible « ${x.targetType} » inconnu`)
+      if (x.target !== 'product' || !t || t.kind === 'category') throw new InvalidError(`type de lien « ${x.code} » : type de produit ou de variante cible « ${x.targetType} » inconnu`)
       targetType = t.id
     }
     if (x.maxItems != null && (!Number.isInteger(x.maxItems) || x.maxItems < 1)) throw new InvalidError(`type de lien « ${x.code} » : nombre maximal entier ≥ 1 attendu`)

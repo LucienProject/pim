@@ -4,8 +4,9 @@ import { es } from './es.ts'
 import { completenessKey, encodeIndexed, fieldKey, sortableNumber } from './filter.ts'
 import { ancestors, completenessOf, loadModel, localized, NO_LOCALE, type Model, type Value } from './model.ts'
 
-type Row = { id: number; document_type_id: number; version: number; category_id: number | null; locale_id: number | null; values: Record<string, Value> | null }
-type Doc = { product_id: number; type_id: number; version: number; category: number[]; f: Record<string, string | string[]> }
+/** category_id : nœud du produit, ou de son parent pour une variante (droits par branche). */
+type Row = { id: number; document_type_id: number; version: number; category_id: number | null; parent_id: number | null; locale_id: number | null; values: Record<string, Value> | null }
+type Doc = { product_id: number; type_id: number; version: number; category: number[]; parent_id?: number; f: Record<string, string | string[]> }
 
 export function toDocument(model: Model, p: Row, values: Map<number, Record<string, Value>>, links?: Map<number, number>): Doc {
   const f: Record<string, string | string[]> = {}
@@ -33,13 +34,13 @@ export function toDocument(model: Model, p: Row, values: Map<number, Record<stri
     }
   }
   const category = p.category_id === null ? [] : ancestors(model, p.category_id)
-  return { product_id: p.id, type_id: p.document_type_id, version: p.version, category, f }
+  return { product_id: p.id, type_id: p.document_type_id, version: p.version, category, ...(p.parent_id === null ? {} : { parent_id: Number(p.parent_id) }), f }
 }
 
 async function documents(c: pg.ClientBase, model: Model, ids: number[]): Promise<Doc[]> {
   const { rows } = await c.query<Row>(
-    `SELECT p.id, p.document_type_id, p.version, p.category_id, v.locale_id, v.values
-     FROM product p LEFT JOIN product_values v ON v.product_id = p.id
+    `SELECT p.id, p.document_type_id, p.version, coalesce(p.category_id, pp.category_id) AS category_id, p.parent_id, v.locale_id, v.values
+     FROM product p LEFT JOIN product pp ON pp.id = p.parent_id LEFT JOIN product_values v ON v.product_id = p.id
      WHERE p.id = ANY($1::bigint[]) ORDER BY p.id`, [ids])
   // Nombre de liens par type, seulement si une complétude en exige.
   const counts = new Map<number, Map<number, number>>()

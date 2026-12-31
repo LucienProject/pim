@@ -17,10 +17,14 @@ export type Completeness = { id: number; code: string; typeId: number; attribute
 export type LinkType = { id: number; code: string; typeId: number; target: 'product' | 'asset'; targetTypeId: number | null; maxItems: number | null }
 export type Locale = { id: number; code: string; fallback_id: number | null }
 export type Category = { id: number; parent_id: number | null; code: string }
+/** Nature d'un type de document : produits, nœuds de l'arborescence, ou variantes de produits. */
+export type TypeKind = 'product' | 'category' | 'variant'
+/** Un type de produit peut accepter des variantes d'un type de variante. */
+export type DocumentType = { id: number; code: string; kind: TypeKind; variantTypeId: number | null }
 export type Model = {
   attributes: Map<number, Attribute>
   locales: Map<number, Locale>
-  types: Map<number, { id: number; code: string; kind: 'product' | 'category' }>
+  types: Map<number, DocumentType>
   categories: Map<number, Category>
   /** Attributs de chaque type de document. */
   typeAttributes: Map<number, Set<number>>
@@ -33,7 +37,7 @@ export type Model = {
   byCode: {
     attributes: Map<string, Attribute>
     locales: Map<string, Locale>
-    types: Map<string, { id: number; code: string; kind: 'product' | 'category' }>
+    types: Map<string, DocumentType>
     categories: Map<string, Category>
   }
 }
@@ -75,7 +79,7 @@ async function readModel(c: pg.ClientBase): Promise<Model> {
     `SELECT id, code, document_type_id AS "typeId", target, target_type_id AS "targetTypeId", max_items AS "maxItems"
      FROM link_type ORDER BY position, id`)
   const locales = await c.query<Locale>('SELECT id, code, fallback_id FROM locale ORDER BY id')
-  const types = await c.query<{ id: number; code: string; kind: 'product' | 'category' }>('SELECT id, code, kind FROM document_type ORDER BY id')
+  const types = await c.query<DocumentType>('SELECT id, code, kind, variant_type_id AS "variantTypeId" FROM document_type ORDER BY id')
   const categories = await c.query<Category>('SELECT id, parent_id, code FROM category')
   const links = await c.query<{ document_type_id: number; attribute_id: number }>('SELECT document_type_id, attribute_id FROM document_type_attribute')
   const typeAttributes = new Map(types.rows.map((t) => [t.id, new Set<number>()]))

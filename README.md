@@ -11,6 +11,7 @@ dynamiques s'exporte avec toute son arborescence.
 | Attributs | 10 000 | Base |
 | Attributs par type de document | 2 000 | Base |
 | Langues | 30 | Base |
+| Variantes (en plus des produits) | 500 000 | Base |
 
 ## Un client, une base
 
@@ -294,6 +295,47 @@ Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](
   `medias.csv`, la description des médias liés ; les fichiers eux-mêmes se téléchargent par l'API. Un
   export CSV se réimporte avec ses liens, sans rien changer.
 
+## Variantes
+
+Comme les SKU de l'ancien PIM (migration [0011_variants.sql](db/migrations/0011_variants.sql)) : une
+variante est un objet à part, de son propre type de document, rattaché à un produit.
+
+- **Types** : un type de document de nature `variant` a ses attributs, groupes, règles, complétudes et
+  types de lien, comme un type de produit. Un type de produit accepte des variantes d'**un** type de
+  variante (`variantType`), qui ne change plus une fois des variantes créées. L'ancien PIM n'impose pas
+  ce type unique ; ici, il permet d'afficher les variantes d'un produit en tableau.
+- **Stockage** : les variantes vivent dans la table `product`, avec `parent_id`, `position` et
+  `active`. Valeurs, historique, versions, indexation, liens et effacements en arrière-plan leur
+  servent tels quels. La base garantit que le parent est un produit (jamais une variante), que le type
+  de la variante est celui que le parent accepte, et qu'une variante n'est pas rangée dans
+  l'arborescence. Produits et variantes partagent les mêmes codes.
+- **Droits** : ceux du produit parent. Ses variantes sont réindexées quand il change de nœud.
+- **API** : une variante se crée par `POST /products` avec `parent` (le type est déduit), et se lit
+  ou se modifie comme un produit (`parent`, `position`, `active` dans la fiche ; `variants` donne le
+  nombre de variantes d'un produit). `PATCH` avec `parent` la rattache à un autre produit, en dernière
+  position. `GET /products/:code/variants` les liste dans l'ordre, par pages de 500 au plus ;
+  `PUT /products/:code/variants/order` place en tête celles qu'on donne. Supprimer un produit supprime
+  ses variantes (et retire les liens qui y menaient).
+- **Recherche** : produits par défaut ; `kind: "variant"` ou `"all"` pour les variantes.
+- **Liens** : un type de lien vers des produits peut viser un type de variante.
+- **Import** : colonnes `parent` (code du produit) et `active`. Un produit créé plus haut dans le même
+  lot peut recevoir des variantes ; une ligne fautive (parent inconnu, variante de variante, type qui
+  n'accepte pas de variantes…) est refusée seule.
+- **Export** : les variantes des produits exportés suivent, dans un fichier `variantes_<type>` par type
+  de variante, avec `parent`, `position` et `active` à la place du nœud. Les classifications des
+  canaux ne reçoivent que des produits. L'export CSV des variantes se réimporte sans rien changer.
+
+Mesuré sur le client de 500 000 produits, avec 500 000 variantes (5 sur chacune de 100 000 chaussures) :
+
+| Opération | Durée |
+|---|---|
+| Migration 0011 (500 000 produits) | 1,4 s |
+| Import des 500 000 variantes, puis leur indexation | 42 s, puis 24 s |
+| Lecture d'un produit, liste de ses variantes | 1 ms, 1 ms (médianes) |
+| Recherche des variantes d'un type | 6 ms |
+| Création d'une variante ; suppression d'un produit et de ses 5 variantes | 2 ms ; 5 ms |
+| Export du canal (500 000 produits + 500 000 variantes, 2 langues) | 45 s (37 s pour les fichiers, contre 34 à 40 s sans variantes) |
+
 ## Worker
 
 Exports, imports et effacements de valeurs ne tournent plus dans l'API : elle les dépose dans une file,
@@ -487,13 +529,16 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
   groupes du dernier niveau ; ici, tout niveau est permis.
 - Médias et liens : les médias n'ont ni attributs, ni classement, ni étiquettes ; l'ancien PIM pose aussi
-  des liens sur les valeurs de liste et les variantes, pas encore ici ; les liens des nœuds n'ont pas
+  des liens sur les valeurs de liste, pas encore ici ; les liens des nœuds n'ont pas
   d'historique (les nœuds n'en ont pas) ; à l'import, un produit lié doit exister ou figurer dans le même
   lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
   type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
   libellé), et l'application n'est pas encore servie par l'API en production (seulement en
   développement, par le relais de Vite).
+- Variantes : une variante ne reprend pas les valeurs de son produit, comme dans l’ancien PIM (choix confirmé ; seuls les droits suivent le produit) ; pas d'action groupée pour
+  rattacher d'un coup des variantes existantes (l'import le fait) ; l'import ne fixe pas la position
+  (une nouvelle variante va en dernier) ; l'onglet Variantes montre les 500 premières.
 - La recherche plein texte et l'Excel à plat ne sont pas faits.
 - Les données sont synthétiques : 100 attributs remplis par produit, dont 20 traduits.
 

@@ -9,6 +9,7 @@ import { withTenant, type Tenant } from './db.ts'
 import { es, searchAll } from './es.ts'
 import { compile, type Filter } from './filter.ts'
 import { drainOutbox } from './indexer.ts'
+import { kindQuery } from './search.ts'
 import { categoryPath, loadModel, localized, NO_LOCALE, type Attribute, type Locale, type Model, type Value } from './model.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
 
@@ -36,6 +37,8 @@ export type Report = {
   nodes: number
   memberships: number
   products: number
+  /** Variantes des produits exportés, qui les suivent. */
+  variants: number
   /** Produits trouvés par un filtre mais modifiés entre la photo PostgreSQL et la vue Elasticsearch. */
   changedDuringExport: number
   delta: { added: number; removed: number; modified: number } | null
@@ -172,7 +175,8 @@ function compileAll(model: Model, nodes: Node[]): Map<number, object> {
   for (const n of nodes) {
     if (n.mode !== 'dynamic') continue
     try {
-      queries.set(n.node_id, compile(model, n.filter!))
+      // Les classifications ne reçoivent que des produits ; leurs variantes les suivent dans l'export.
+      queries.set(n.node_id, { bool: { filter: [compile(model, n.filter!), kindQuery('product')] } })
     } catch (e) {
       errors.push(`${n.path} : ${(e as Error).message}`)
     }
@@ -232,7 +236,11 @@ async function freezeProducts(c: pg.ClientBase, t: Tenant, runId: number, nodes:
     `INSERT INTO export_product (run_id, document_type_id, product_id, code, version, category_id)
      SELECT $1, document_type_id, id, code, version, category_id FROM product
      WHERE id IN (SELECT product_id FROM export_membership WHERE run_id = $1)`, [runId])).rowCount!
-  return { memberships, products, changedDuringExport: changed.size }
+  const variants = (await c.query(
+    `INSERT INTO export_product (run_id, document_type_id, product_id, code, version, parent_id)
+     SELECT $1, document_type_id, id, code, version, parent_id FROM product
+     WHERE parent_id IN (SELECT product_id FROM export_product WHERE run_id = $1)`, [runId])).rowCount!
+  return { memberships, products, variants, changedDuringExport: changed.size }
 }
 
 const DELTA = `
@@ -278,7 +286,8 @@ async function writeZip(
       'SELECT attribute_id FROM document_type_attribute WHERE document_type_id = $1 ORDER BY position, attribute_id', [id])
     const attributes = rows.map((r) => model.attributes.get(r.attribute_id)!)
       .filter((a) => !selection.attributes || selection.attributes.has(a.id))
-    add(`produits_${model.types.get(id)!.code}.${format}`, () => productFile(c, runId, id, model, attributes, selection.locales, format))
+    const type = model.types.get(id)!
+    add(`${type.kind === 'variant' ? 'variantes' : 'produits'}_${type.code}.${format}`, () => productFile(c, runId, id, model, attributes, selection.locales, format))
   }
   add('medias.csv', () => mediaFile(c, runId))
   if (previous !== undefined) add('differentiel.csv', () => deltaFile(c, runId, previous))
@@ -336,9 +345,12 @@ async function* productFile(
   const byId = new Map(attributes.map((a) => [String(a.id), a]))
   const needed = [...new Set([NO_LOCALE, ...locales.flatMap((l) => [l.id, l.fallback_id ?? l.id])])]
   const linkTypes = model.typeLinks.get(typeId) ?? []
+  // Une variante porte son produit, sa position et son état à la place du nœud.
+  const variant = model.types.get(typeId)!.kind === 'variant'
+  const head = (r: ProductRow) => variant ? [r.code, r.parent, r.position, r.active] : [r.code, categoryPath(model, r.category_id)]
 
   if (format === 'csv') {
-    yield BOM + csvLine(['code', 'category', ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`)),
+    yield BOM + csvLine([...(variant ? ['code', 'parent', 'position', 'active'] : ['code', 'category']), ...plain.map((a) => a.code), ...translated.flatMap((a) => locales.map((l) => `${a.code}[${l.code}]`)),
       ...linkTypes.map((l) => `link[${l.code}]`)])
   }
   let pending = readBatch(c, runId, typeId, 0, needed)
@@ -353,7 +365,7 @@ async function* productFile(
       const { values } = r
       const own = values.get(NO_LOCALE) ?? {}
       if (format === 'csv') {
-        chunk += csvLine([r.code, categoryPath(model, r.category_id), ...plain.map((a) => own[a.id]),
+        chunk += csvLine([...head(r), ...plain.map((a) => own[a.id]),
           ...translated.flatMap((a) => locales.map((l) => localized(model, values, a.id, l.id))),
           ...linkTypes.map((l) => r.links[l.code])])
       } else {
@@ -366,7 +378,8 @@ async function* productFile(
           for (const key in merged) { const a = byId.get(key); if (a) t[a.code] = merged[key]! }
           if (Object.keys(t).length) translations[l.code] = t
         }
-        chunk += JSON.stringify({ code: r.code, category: categoryPath(model, r.category_id), values: out, translations, links: r.links }) + '\n'
+        const where = variant ? { parent: r.parent, position: r.position, active: r.active } : { category: categoryPath(model, r.category_id) }
+        chunk += JSON.stringify({ code: r.code, ...where, values: out, translations, links: r.links }) + '\n'
       }
       if (chunk.length > 1 << 20) { yield chunk; chunk = '' }
     }
@@ -374,12 +387,17 @@ async function* productFile(
   }
 }
 
-type ProductRow = { product_id: number; code: string; category_id: number | null; values: Map<number, Record<string, Value>>; links: Record<string, string[]> }
+type ProductRow = {
+  product_id: number; code: string; category_id: number | null; parent: string | null; position: number; active: boolean
+  values: Map<number, Record<string, Value>>; links: Record<string, string[]>
+}
 
 async function readBatch(c: pg.ClientBase, runId: number, typeId: number, after: number, locales: number[]): Promise<ProductRow[]> {
-  const products = (await c.query<{ product_id: number; code: string; category_id: number | null }>(
-    `SELECT product_id, code, category_id FROM export_product
-     WHERE run_id = $1 AND document_type_id = $2 AND product_id > $3 ORDER BY product_id LIMIT ${BATCH}`,
+  // Même transaction figée que la photo : position et état sont ceux du moment de l'export.
+  const products = (await c.query<{ product_id: number; code: string; category_id: number | null; parent: string | null; position: number; active: boolean }>(
+    `SELECT e.product_id, e.code, e.category_id, pp.code AS parent, p.position, p.active FROM export_product e
+     JOIN product p ON p.id = e.product_id LEFT JOIN product pp ON pp.id = e.parent_id
+     WHERE e.run_id = $1 AND e.document_type_id = $2 AND e.product_id > $3 ORDER BY e.product_id LIMIT ${BATCH}`,
     [runId, typeId, after])).rows.map((r): ProductRow => ({ ...r, values: new Map(), links: {} }))
   if (!products.length) return products
   // Liens de la photo : codes des produits ou des médias liés, par type de lien, dans l'ordre.

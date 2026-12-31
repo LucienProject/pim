@@ -63,7 +63,9 @@ export async function writeLinks(c: pg.ClientBase, model: Model, store: LinkStor
     } else {
       if (owner.productCode !== undefined && targets.includes(owner.productCode)) throw new InvalidError(`liens « ${code} » : un produit ne se lie pas à lui-même`)
       const { rows } = await c.query<{ id: number; code: string; document_type_id: number; category_id: number | null }>(
-        'SELECT id, code, document_type_id, category_id FROM product WHERE code = ANY($1)', [targets])
+        // Une variante suit les droits de son produit.
+        `SELECT p.id, p.code, p.document_type_id, coalesce(p.category_id, pp.category_id) AS category_id
+         FROM product p LEFT JOIN product pp ON pp.id = p.parent_id WHERE p.code = ANY($1)`, [targets])
       const byCode = new Map(rows.filter((r) => !access || access.all || canEdit(model, access, r.category_id)).map((r) => [r.code, r]))
       const unknown = targets.filter((x) => !byCode.has(x))
       if (unknown.length) throw new InvalidError(`liens « ${code} » : produit(s) introuvable(s) ${unknown.join(', ')}`)

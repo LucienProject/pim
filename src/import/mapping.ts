@@ -27,7 +27,8 @@ export type Options = {
 }
 
 const FIELDS: Record<Kind, Field[]> = {
-  products: ['code', 'type', 'category', 'ignore'],
+  // parent et active : lignes de variantes (code du produit parent, état actif).
+  products: ['code', 'type', 'category', 'parent', 'active', 'ignore'],
   categories: ['code', 'parent', 'position', 'active', 'type', 'ignore']
 }
 /** « name[fr_FR] » : colonne traduite, comme dans nos exports. */
@@ -63,8 +64,8 @@ export function proposeMapping(model: Model, kind: Kind, header: string[]): { ma
 /** Vérifie une correspondance saisie : colonnes du fichier, cibles existantes, colonne « code » unique et présente. */
 /** Codes des types de lien des types de produit, ou des types de nœud, selon l'import. */
 function linkCodes(model: Model, kind: Kind): Set<string> {
-  const wanted = kind === 'products' ? 'product' : 'category'
-  return new Set([...model.linkTypes.values()].filter((l) => model.types.get(l.typeId)?.kind === wanted).map((l) => l.code))
+  const wanted = kind === 'products' ? ['product', 'variant'] : ['category']
+  return new Set([...model.linkTypes.values()].filter((l) => wanted.includes(model.types.get(l.typeId)?.kind ?? '')).map((l) => l.code))
 }
 
 /** Cellule de liens : codes séparés par « | », sans doublon. */
@@ -106,11 +107,21 @@ export function checkMapping(model: Model, kind: Kind, header: string[], mapping
 }
 
 export function checkOptions(model: Model, o: Options): void {
-  if (o.type !== undefined && model.byCode.types.get(o.type)?.kind !== 'product') throw new InvalidError(`type de produit « ${o.type} » inconnu`)
+  const kind = o.type === undefined ? undefined : model.byCode.types.get(o.type)?.kind
+  if (o.type !== undefined && kind !== 'product' && kind !== 'variant') throw new InvalidError(`type de produit ou de variante « ${o.type} » inconnu`)
 }
 
 const TRUE = new Set(['true', '1', 'oui', 'yes', 'vrai', 'x'])
 const FALSE = new Set(['false', '0', 'non', 'no', 'faux'])
+
+/** Cellule oui/non (non vide). */
+export function parseBoolean(c: Cell): boolean {
+  if (typeof c === 'boolean') return c
+  const s = String(c).trim().toLowerCase()
+  if (TRUE.has(s)) return true
+  if (FALSE.has(s)) return false
+  throw new InvalidError(`oui/non attendu : « ${c} »`)
+}
 
 export const isEmpty = (c: Cell) => c === null || (typeof c === 'string' && c.trim() === '')
 
@@ -150,16 +161,7 @@ export function parseCell(a: Attribute, c: Cell, o: Options, labels?: OptionLabe
       }
       break
     }
-    case 'boolean': {
-      if (typeof c === 'boolean') v = c
-      else {
-        const s = String(c).trim().toLowerCase()
-        if (TRUE.has(s)) v = true
-        else if (FALSE.has(s)) v = false
-        else throw new InvalidError(`oui/non attendu : « ${c} »`)
-      }
-      break
-    }
+    case 'boolean': v = parseBoolean(c); break
     case 'date': v = c instanceof Date ? c.toISOString().slice(0, 10) : toIsoDate(String(c).trim(), o.dateFormat ?? 'YYYY-MM-DD'); break
     default: v = c instanceof Date ? c.toISOString().slice(0, 10) : String(c).trim()
   }

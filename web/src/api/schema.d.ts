@@ -573,12 +573,46 @@ export interface paths {
         get: operations["getProductsBy_code"];
         put?: never;
         post?: never;
-        /** Supprimer un produit */
+        /** Supprimer un produit et ses variantes, ou une variante */
         delete: operations["deleteProductsBy_code"];
         options?: never;
         head?: never;
         /** Modifier un produit */
         patch: operations["patchProductsBy_code"];
+        trace?: never;
+    };
+    "/products/{code}/variants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Variantes d'un produit, dans l'ordre */
+        get: operations["getProductsBy_codeVariants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/products/{code}/variants/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Réordonner les variantes d'un produit */
+        put: operations["putProductsBy_codeVariantsOrder"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/categories": {
@@ -881,6 +915,13 @@ export interface components {
             version: number;
             /** @description date ISO 8601 */
             updatedAt: string;
+            /** @description produit parent d’une variante ; null pour un produit */
+            parent: string | null;
+            /** @description variante : position parmi celles du parent */
+            position: number | null;
+            active: boolean;
+            /** @description nombre de variantes d’un produit */
+            variants: number;
             values: {
                 [key: string]: components["schemas"]["Value"];
             };
@@ -910,12 +951,17 @@ export interface components {
         };
         ProductCreate: {
             code: string;
-            type: string;
+            /** @description obligatoire pour un produit ; pour une variante, le type de variante du parent par défaut */
+            type?: string;
             category?: string | null;
             /** @description par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type */
             links?: {
                 [key: string]: string[];
             };
+            /** @description crée une variante de ce produit, en dernière position */
+            parent?: string;
+            /** @description variantes seulement ; true par défaut */
+            active?: boolean;
             values?: {
                 [key: string]: components["schemas"]["Value"] | null;
             };
@@ -931,6 +977,10 @@ export interface components {
             links?: {
                 [key: string]: string[];
             };
+            /** @description variantes seulement : rattache la variante à un autre produit, en dernière position */
+            parent?: string;
+            /** @description variantes seulement */
+            active?: boolean;
             version?: number;
             values?: {
                 [key: string]: components["schemas"]["Value"] | null;
@@ -943,6 +993,11 @@ export interface components {
         };
         Search: {
             filter?: components["schemas"]["Filter"];
+            /**
+             * @description produits (par défaut), variantes, ou les deux
+             * @enum {string}
+             */
+            kind?: "product" | "variant" | "all";
             size?: number;
             after?: string;
         };
@@ -952,6 +1007,7 @@ export interface components {
                 code: string;
                 version: number;
                 category: string | null;
+                parent: string | null;
             }[];
             /** @description à renvoyer dans `after` pour la page suivante ; null à la dernière page */
             next: string | null;
@@ -963,11 +1019,12 @@ export interface components {
         DocumentTypeSummary: {
             code: string;
             /** @enum {string} */
-            kind: "product" | "category";
+            kind: "product" | "category" | "variant";
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
             };
+            variantType: string | null;
             attributes: number;
         };
         Attribute: {
@@ -1054,11 +1111,13 @@ export interface components {
         DocumentTypeCreate: {
             code: string;
             /** @enum {string} */
-            kind?: "product" | "category";
+            kind?: "product" | "category" | "variant";
             /** @description libellé par code de langue */
             labels?: {
                 [key: string]: string;
             };
+            /** @description types de produit : type de variante accepté (nature « variant »), ou null */
+            variantType?: string | null;
             groups?: {
                 code: string;
                 /** @description libellé par code de langue */
@@ -1106,6 +1165,8 @@ export interface components {
             labels?: {
                 [key: string]: string;
             };
+            /** @description ne change plus une fois des variantes créées */
+            variantType?: string | null;
             /** @description liste complète et ordonnée : un groupe absent est supprimé, ses attributs restent sans groupe */
             groups?: {
                 code: string;
@@ -1167,11 +1228,12 @@ export interface components {
         DocumentType: {
             code: string;
             /** @enum {string} */
-            kind: "product" | "category";
+            kind: "product" | "category" | "variant";
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
             };
+            variantType: string | null;
             groups: {
                 code: string;
                 /** @description libellé par code de langue */
@@ -1651,6 +1713,15 @@ export interface components {
         getAttributesBy_codeOptions200: components["schemas"]["Option"][];
         getPurges200: components["schemas"]["Purge"][];
         getChannels200: components["schemas"]["Channel"][];
+        getProductsBy_codeVariants200: {
+            total: number;
+            items: components["schemas"]["Product"][];
+        };
+        putProductsBy_codeVariantsOrderBody: {
+            /** @description variantes à placer en tête, dans cet ordre ; les autres suivent dans leur ordre actuel */
+            codes: string[];
+        };
+        putProductsBy_codeVariantsOrder200: string[];
         getCategories200: components["schemas"]["Category"][];
         patchMediaBy_codeBody: {
             name?: string | null;
@@ -4221,6 +4292,122 @@ export interface operations {
             };
             /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getProductsBy_codeVariants: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["getProductsBy_codeVariants200"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    putProductsBy_codeVariantsOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["putProductsBy_codeVariantsOrderBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["putProductsBy_codeVariantsOrder200"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

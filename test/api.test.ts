@@ -111,7 +111,7 @@ test('modèle de données : langues, types, attributs par pages', async () => {
   const locales = (await call({ url: '/locales' })).body
   assert.deepEqual(locales.slice(0, 2), [{ code: 'en_US', fallback: null }, { code: 'fr_FR', fallback: null }])
   const types = (await call({ url: '/document-types' })).body
-  assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', labels: {}, attributes: 3 })
+  assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', labels: {}, variantType: null, attributes: 3 })
   const shoes = (await call({ url: '/document-types/shoes' })).body
   assert.equal(shoes.attributes.length, 2000)
   assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true, labels: {}, rules: {}, group: null })
@@ -129,6 +129,7 @@ test("cycle de vie d'un produit : création, lecture, modification, suppression"
   assert.equal(created.status, 201)
   assert.deepEqual({ ...created.body, updatedAt: undefined }, {
     code: 'NEUF-1', type: 'shoes', category: 'shoes_1', categoryPath: 'pim/shoes/shoes_1', version: 1, updatedAt: undefined,
+    parent: null, position: null, active: true, variants: 0,
     values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }, links: {}, completeness: {}
   })
   assert.deepEqual((await call({ url: '/products/NEUF-1' })).body, created.body)

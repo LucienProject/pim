@@ -395,3 +395,52 @@ test('liens sur un nœud : un produit mis en vitrine dans un rayon', async ({ pa
   expect((await (await api(page, 'GET', '/categories/textile')).json()).links).toEqual({ vitrine: ['SKU-00000005'] })
   await api(page, 'PATCH', '/document-types/rayon', { linkTypes: [] })
 })
+
+test('variantes : un type de variante, une variante créée depuis le produit, désactivée puis réordonnée', async ({ page }) => {
+  // Un type de variante, accepté par le type du produit.
+  const product = await (await api(page, 'GET', '/products/SKU-00000007')).json()
+  // Une place parmi les 10 000 attributs du client de démonstration.
+  expect((await api(page, 'DELETE', '/attributes/attr_9998')).status()).toBe(204)
+  expect((await api(page, 'POST', '/attributes', { code: 'ean_e2e', dataType: 'text', localizable: false, labels: { fr_FR: 'EAN' } })).status()).toBe(201)
+  expect((await api(page, 'POST', '/document-types', { code: 'declinaison', kind: 'variant', labels: { fr_FR: 'Déclinaison' }, attributes: ['ean_e2e'] })).status()).toBe(201)
+  expect((await api(page, 'PATCH', `/document-types/${product.type}`, { variantType: 'declinaison' })).status()).toBe(200)
+  try {
+    await login(page)
+    await page.goto('/products/SKU-00000007')
+    await page.getByRole('tab', { name: 'Variantes (0)' }).click()
+    await page.getByRole('button', { name: 'Nouvelle variante' }).click()
+    await page.getByLabel('Code de la variante').fill('SKU-00000007-A')
+    await page.getByRole('button', { name: 'Créer' }).click()
+    // La fiche de la variante : son produit et son état à la place du nœud.
+    await expect(page.getByRole('heading', { name: 'SKU-00000007-A' })).toBeVisible()
+    await expect(page.getByText('variante n° 1')).toBeVisible()
+    await page.getByRole('switch', { name: 'Active' }).click()
+    await expect(page.getByRole('switch', { name: 'Active' })).not.toBeChecked()
+    await page.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(page.getByText('Enregistré (version 2)')).toBeVisible()
+    await shot(page, '18-variante')
+
+    expect((await api(page, 'POST', '/products', { code: 'SKU-00000007-B', parent: 'SKU-00000007', values: { ean_e2e: '3000000000017' } })).status()).toBe(201)
+    await page.getByRole('link', { name: '← Produit SKU-00000007' }).click()
+    await page.getByRole('tab', { name: 'Variantes (2)' }).click()
+    const table = page.getByRole('table', { name: 'Variantes' })
+    await expect(table.getByRole('cell', { name: '3000000000017' })).toBeVisible()
+    await expect(page.getByRole('switch', { name: 'Variante SKU-00000007-A active' })).not.toBeChecked()
+    await page.getByRole('button', { name: 'Monter SKU-00000007-B' }).click()
+    await expect(table.getByRole('row').nth(1)).toContainText('SKU-00000007-B')
+    await shot(page, '19-variantes')
+    const variants = await (await api(page, 'GET', '/products/SKU-00000007/variants')).json()
+    expect(variants.items.map((v: { code: string; active: boolean }) => [v.code, v.active])).toEqual([['SKU-00000007-B', true], ['SKU-00000007-A', false]])
+
+    // La recherche montre les variantes à part.
+    await page.getByRole('link', { name: 'Produits', exact: true }).click()
+    await page.getByText('Variantes', { exact: true }).click()
+    await expect(page.getByText('2 variantes')).toBeVisible()
+  } finally {
+    await api(page, 'DELETE', '/products/SKU-00000007-A')
+    await api(page, 'DELETE', '/products/SKU-00000007-B')
+    await api(page, 'PATCH', `/document-types/${product.type}`, { variantType: null })
+    await api(page, 'DELETE', '/document-types/declinaison')
+    await api(page, 'DELETE', '/attributes/ean_e2e')
+  }
+})

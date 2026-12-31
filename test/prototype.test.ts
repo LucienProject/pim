@@ -284,7 +284,7 @@ test("deux indexeurs simultanés vident l'outbox sans perte et le mapping reste 
   const r = await es('POST', `/${t1.index}/_count`, { query: { term: { 'f.a2': 'opt_unique' } } })
   assert.equal(r.count, 40)
   const mapping = await es('GET', `/${t1.index}/_mapping`)
-  assert.deepEqual(Object.keys(mapping[t1.index].mappings.properties).sort(), ['category', 'f', 'product_id', 'type_id', 'version'])
+  assert.deepEqual(Object.keys(mapping[t1.index].mappings.properties).sort(), ['category', 'f', 'parent_id', 'product_id', 'type_id', 'version'])
 })
 
 test("le cache du modèle suit les changements, et oublie ceux d'une transaction annulée", async () => {

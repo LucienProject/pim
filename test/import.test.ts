@@ -83,7 +83,7 @@ test('création, mise à jour et erreurs ligne par ligne, sans bloquer les bonne
   assert.deepEqual(r.errors.filter((e) => e.column).map((e) => [e.line, e.column]).sort(), [[4, 'price'], [5, 'type']])
   const byLine = Object.fromEntries(r.errors.map((e) => [e.line, e.message]))
   assert.match(byLine[4]!, /nombre attendu : « cher »/)
-  assert.match(byLine[5]!, /type de produit « inconnu » inconnu/)
+  assert.match(byLine[5]!, /type de produit ou de variante « inconnu » inconnu/)
   assert.match(byLine[6]!, /attribut « attr_2001 » absent du type « shoes »/)
   assert.match(byLine[7]!, /code en double \(déjà ligne 3\)/)
   assert.match(byLine[8]!, /type obligatoire pour créer un produit/)

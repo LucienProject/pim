@@ -18,6 +18,8 @@ const PROPERTIES = {
   version: { type: 'integer' },
   // Nœud interne du produit et tous ses ancêtres : filtrer sur une branche inclut ses sous-nœuds.
   category: { type: 'integer' },
+  // Produit parent d'une variante ; absent pour un produit.
+  parent_id: { type: 'long' },
   // Un seul champ pour tous les attributs et toutes les langues : le mapping ne grossit jamais.
   f: { type: 'flattened' }
 }
