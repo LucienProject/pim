@@ -1,0 +1,301 @@
+/*
+ * Jetons du design system de Quable (thème « quable » de @quable/ui), et mise en page de l'application :
+ * barre du haut de 64 px, menu latéral de 264 px sur fond gris clair, comme le PIM Quable.
+ */
+:root {
+  --q-color-brand-50: #eef6ff;
+  --q-color-brand-100: #e0eeff;
+  --q-color-brand-200: #c7dffe;
+  --q-color-brand-500: #6487f0;
+  --q-color-brand-600: #556ee6;
+  --q-color-brand-700: #394fc9;
+  --q-color-gray-50: #f9fafb;
+  --q-color-gray-100: #f2f4f7;
+  --q-color-gray-200: #e4e7ec;
+  --q-color-gray-300: #d0d5dd;
+  --q-color-gray-400: #98a2b3;
+  --q-color-gray-500: #667085;
+  --q-color-gray-600: #475467;
+  --q-color-gray-700: #344054;
+  --q-color-gray-900: #101828;
+
+  --q-text-primary: var(--q-color-gray-900);
+  --q-text-secondary: var(--q-color-gray-700);
+  --q-text-tertiary: var(--q-color-gray-600);
+  --q-text-quaternary: var(--q-color-gray-500);
+  --q-text-brand-primary: var(--q-color-brand-600);
+  --q-bg-primary: #ffffff;
+  --q-bg-secondary: var(--q-color-gray-50);
+  --q-bg-tertiary: var(--q-color-gray-100);
+  --q-bg-brand-subtle: var(--q-color-brand-50);
+  --q-border-primary: var(--q-color-gray-300);
+  --q-border-secondary: var(--q-color-gray-200);
+  --q-fg-quaternary: var(--q-color-gray-500);
+  --q-focus-ring: var(--q-color-brand-200);
+
+  --q-topbar-height: 64px;
+  --q-nav-menu-width: 264px;
+}
+
+body {
+  color: var(--q-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Barre du haut et menu sombres, comme le PIM Quable (mesurés sur une capture : #0e1216, #262a2d, #323639). */
+:root {
+  --q-chrome-bg: #0e1216;
+  --q-chrome-raised: #262a2d;
+  --q-chrome-border: #323639;
+  --q-chrome-text: #ffffff;
+  --q-chrome-muted: #86888a;
+  --q-chrome-active: #3e79f4;
+}
+
+.q-topbar {
+  background: var(--q-chrome-bg);
+  border-bottom: none;
+}
+.q-topbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--q-chrome-text);
+}
+.q-topbar__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: #3291fd;
+}
+.q-topbar__logo img {
+  width: 18px;
+  height: auto;
+}
+.q-topbar__name {
+  font-weight: 500;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.q-topbar__product {
+  color: var(--q-chrome-muted);
+  font-weight: 500;
+}
+.q-topbar__search {
+  flex: 0 1 500px;
+}
+.q-topbar__search-input {
+  background: var(--q-chrome-raised);
+  border-color: var(--q-chrome-raised);
+  color: var(--q-chrome-text);
+  height: 40px;
+  border-radius: 8px;
+}
+.q-topbar__search-input::placeholder {
+  color: var(--q-chrome-muted);
+}
+.q-topbar__search-input:focus {
+  border-color: var(--q-color-brand-500);
+}
+.q-topbar__search .mantine-Input-section {
+  color: var(--q-chrome-muted);
+}
+.q-topbar__tenant {
+  color: var(--q-chrome-muted);
+}
+.q-topbar__account {
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.q-topbar__account:hover {
+  background: var(--q-chrome-raised);
+}
+
+/* Menu latéral sombre ; élément actif en bleu sur fond plus clair. */
+.q-nav {
+  background: var(--q-chrome-bg);
+  border-right: none;
+  display: flex;
+  flex-direction: column;
+}
+.q-nav {
+  padding: 8px !important;
+}
+.q-nav__top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.q-nav__collapse {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  color: #b7b8b9;
+  font-size: 14px;
+  height: 32px;
+  padding: 8px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+}
+.q-nav[data-collapsed] .q-nav__collapse {
+  justify-content: center;
+}
+.q-nav__collapse:hover {
+  color: var(--q-chrome-text);
+}
+.q-nav__bottom {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--q-chrome-border);
+}
+.q-nav__section {
+  color: var(--q-chrome-muted);
+  font-size: 12px;
+  padding: 8px 12px 4px 40px;
+}
+/* Éléments du menu : 40 px, coins de 8 px, texte blanc de 14 px (mesurés sur le PIM Quable). */
+.q-nav__item {
+  border-radius: 8px;
+  color: var(--q-chrome-text);
+  height: 40px;
+  padding: 0 12px;
+  gap: 8px;
+}
+.q-nav__item .mantine-NavLink-section[data-position='left'] {
+  margin-inline-end: 8px;
+}
+.q-nav__group .mantine-NavLink-chevron {
+  color: var(--q-chrome-muted);
+}
+.q-nav__subitem {
+  height: 34px;
+  padding-left: 40px;
+}
+.q-nav[data-collapsed] .q-nav__item {
+  justify-content: center;
+}
+.q-nav[data-collapsed] .q-nav__item .mantine-NavLink-section {
+  margin-inline-end: 0;
+}
+.q-nav__item:hover {
+  background: var(--q-chrome-raised);
+}
+.q-nav__item .mantine-NavLink-label {
+  font-size: 14px;
+  color: var(--q-chrome-text);
+}
+.q-nav__item[data-active],
+.q-nav__item.active,
+.q-nav__item[aria-current='page'] {
+  background: var(--q-chrome-raised);
+  color: var(--q-chrome-active);
+}
+.q-nav__item[data-active] .mantine-NavLink-label,
+.q-nav__item.active .mantine-NavLink-label,
+.q-nav__item[aria-current='page'] .mantine-NavLink-label {
+  color: var(--q-chrome-active);
+}
+
+/* Contenu : fond gris très clair ; panneaux et tableaux blancs, bordés de gris. */
+.q-main {
+  background: var(--q-bg-secondary);
+  min-height: 100vh;
+}
+.q-main .mantine-Card-root,
+.q-main .mantine-Paper-root {
+  border-color: var(--q-border-secondary);
+}
+.q-main .mantine-Table-table {
+  background: var(--q-bg-primary);
+  border: 1px solid var(--q-border-secondary);
+  border-radius: 8px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+.q-main .mantine-Table-thead .mantine-Table-th {
+  background: var(--q-bg-secondary);
+  color: var(--q-text-tertiary);
+  font-weight: 500;
+  border-bottom: 1px solid var(--q-border-secondary);
+}
+.q-main .mantine-Table-td {
+  border-bottom: 1px solid var(--q-border-secondary);
+  color: var(--q-text-secondary);
+}
+.q-main .mantine-Table-tr:last-child .mantine-Table-td {
+  border-bottom: none;
+}
+/* Pas de rayures : les lignes de Quable sont blanches, séparées d'un filet. */
+.q-main .mantine-Table-table[data-striped] .mantine-Table-tr:nth-of-type(odd) {
+  background: transparent;
+}
+
+/* Titres de page plus serrés, comme Quable. */
+.mantine-Title-root[data-order='2'] {
+  letter-spacing: -0.01em;
+}
+
+/* Arborescence, comme celle du PIM Quable : panneau blanc, nœuds de 32 px, flèche pleine, dossier jaune pour un
+   nœud qui en contient d'autres et bleu pour une feuille, titre de 13 px en graisse 500, sélection sur fond gris. */
+.q-tree-panel {
+  width: 300px;
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+.q-tree-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 8px 6px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.q-tree-node:hover {
+  background: var(--q-bg-secondary);
+}
+.q-tree-node[data-selected] {
+  background: var(--q-bg-tertiary);
+}
+.q-tree-node__caret {
+  display: inline-flex;
+  width: 14px;
+  color: var(--q-text-tertiary);
+}
+.q-tree-node__folder {
+  color: #ffc107;
+  flex-shrink: 0;
+}
+.q-tree-node__leaf {
+  color: #6487f0;
+  flex-shrink: 0;
+}
+.q-tree-node__title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--q-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-breadcrumb {
+  white-space: nowrap;
+}
+/* Tableau posé dans une carte : la carte porte la bordure. */
+.q-main .q-table-flat.mantine-Table-table {
+  border: none;
+  border-radius: 0;
+}
+.q-table-footer {
+  min-height: 56px;
+  padding: 0 24px;
+  border-top: 1px solid var(--q-border-secondary);
+  color: var(--q-text-secondary);
+}

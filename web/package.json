@@ -11,6 +11,7 @@
     "e2e": "npm --prefix .. run build && vite build && playwright test"
   },
   "dependencies": {
+    "@fontsource/poppins": "^6.0.0",
     "@mantine/core": "^9.9.3",
     "@mantine/dropzone": "^9.9.3",
     "@mantine/hooks": "^9.9.3",

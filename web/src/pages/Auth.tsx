@@ -8,10 +8,13 @@ import { ROLE_LABELS, useOpenSession } from '../session'
 function Card({ title, subtitle, children, onSubmit }: { title: string; subtitle?: React.ReactNode; children: React.ReactNode; onSubmit?: () => void }) {
   return (
     <Center mih="100vh" bg="gray.0" py="xl">
-      <Paper withBorder shadow="sm" p="xl" w={440} component="form" onSubmit={(e: React.FormEvent) => { e.preventDefault(); onSubmit?.() }}>
+      <Paper withBorder shadow="lg" radius="lg" p="xl" w={440} component="form" onSubmit={(e: React.FormEvent) => { e.preventDefault(); onSubmit?.() }}>
         <Stack>
           <div>
-            <Text fw={700} c="indigo" size="sm">PIM</Text>
+            <div className="q-topbar__brand" style={{ marginBottom: 16 }}>
+              <img src="/quable-mark.png" alt="" style={{ height: 32 }} />
+              <span className="q-topbar__name">Quable <span className="q-topbar__product">PIM</span></span>
+            </div>
             <Title order={2}>{title}</Title>
             {subtitle && <Text c="dimmed" size="sm" mt={4}>{subtitle}</Text>}
           </div>

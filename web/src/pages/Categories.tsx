@@ -1,8 +1,8 @@
-import { Alert, Anchor, Badge, Button, Card, Grid, Group, Modal, NumberInput, Select, Stack, Switch, Text, TextInput, Title, Tree, useTree, type TreeNodeData } from '@mantine/core'
+import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Modal, NumberInput, ScrollArea, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip, Tree, useTree, type TreeNodeData } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { IconCaretDownFilled, IconCaretRightFilled, IconChevronLeft, IconChevronRight, IconEye, IconFolderFilled, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { api, unwrap, type Category } from '../api/client'
@@ -29,36 +29,127 @@ export function Categories() {
   const data = useMemo(() => toTree(categories), [categories])
   const [selected, setSelected] = useState<string | null>(null)
   const [adding, add] = useDisclosure(false)
+  const [editing, edit] = useDisclosure(false)
+  const [panel, setPanel] = useState(true)
   useEffect(() => { if (data[0] && !tree.expandedState[data[0].value]) tree.expand(data[0].value) }, [data])
+  const queries = useQueryClient()
+  const current = categories.find((c) => c.code === selected) ?? null
+  // Nœud affiché : celui choisi, sinon la racine (comme le PIM Quable, qui ouvre l'arbre sur sa racine).
+  const children = categories.filter((c) => c.parent === (current?.code ?? null))
+    .sort((a, b) => a.position - b.position || a.code.localeCompare(b.code))
+  const remove = useMutation({
+    mutationFn: (code: string) => unwrap(api.DELETE('/categories/{code}', { params: { path: { code } } })),
+    onSuccess: (_, code) => { queries.invalidateQueries({ queryKey: ['categories'] }); setSelected(null); notifications.show({ message: `Nœud « ${code} » supprimé` }) },
+    onError: (e) => notifications.show({ color: 'red', message: e.message })
+  })
 
   if (error) return <Alert color="red">{error.message}</Alert>
   return (
-    <Stack>
-      <Group justify="space-between">
-        <Title order={2}>Arborescence interne</Title>
-        {admin && <Button onClick={add.open}>Nouveau nœud</Button>}
-      </Group>
-      <Grid>
-        <Grid.Col span={{ base: 12, md: 5 }}>
-          <Card withBorder mah="75vh" style={{ overflow: 'auto' }}>
-            <Tree data={data} tree={tree} levelOffset={18} renderNode={({ node, expanded, hasChildren, elementProps }) => (
-              <Group gap={4} {...elementProps} onClick={(e) => { elementProps.onClick(e); setSelected(node.value) }}
-                bg={selected === node.value ? 'indigo.0' : undefined} py={2} pr={4} style={{ ...elementProps.style, borderRadius: 4 }}>
-                {/* pas de padding à gauche : Mantine y place le décalage de chaque niveau */}
-                {hasChildren ? (expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />) : <span style={{ width: 14 }} />}
-                <Text size="sm">{node.label}</Text>
-                <Text size="xs" c="dimmed" ff="monospace">{node.value}</Text>
-              </Group>
+    <Group align="stretch" gap="lg" wrap="nowrap" className="q-tree-page">
+      {/* Arbre, dans un panneau qui se replie (flèche), comme dans le PIM Quable. */}
+      {panel ? (
+        <Card withBorder radius="sm" p={0} className="q-tree-panel">
+          <Group justify="space-between" px="md" py="md" wrap="nowrap">
+            <Title order={2} size={20}>Arborescence</Title>
+            <ActionIcon variant="subtle" color="gray" onClick={() => setPanel(false)} aria-label="Replier l'arbre"><IconChevronLeft size={18} /></ActionIcon>
+          </Group>
+          <ScrollArea.Autosize mah="calc(100vh - 190px)" px={8} pb={8}>
+            <Tree data={data} tree={tree} levelOffset={22} renderNode={({ node, expanded, hasChildren, elementProps }) => (
+              <div {...elementProps} className={`${elementProps.className} q-tree-node`} data-selected={selected === node.value || undefined}
+                onClick={(e) => { elementProps.onClick(e); setSelected(node.value) }}>
+                <span className="q-tree-node__caret">{hasChildren && (expanded ? <IconCaretDownFilled size={14} /> : <IconCaretRightFilled size={14} />)}</span>
+                <IconFolderFilled size={18} className={hasChildren ? 'q-tree-node__folder' : 'q-tree-node__leaf'} />
+                <span className="q-tree-node__title">{node.label}</span>
+              </div>
             )} />
+          </ScrollArea.Autosize>
+        </Card>
+      ) : (
+        <Tooltip label="Déplier l'arbre" position="right">
+          <ActionIcon variant="default" size="lg" onClick={() => setPanel(true)} aria-label="Déplier l'arbre"><IconChevronRight size={18} /></ActionIcon>
+        </Tooltip>
+      )}
+      <Stack style={{ flex: 1, minWidth: 0 }} gap="md">
+        <Group justify="space-between" wrap="nowrap" mih={36}>
+          <Group gap="xs" wrap="nowrap">
+            <Title order={2}>{current ? categoryLabel(current) : 'Arborescence interne'}</Title>
+            {current && admin && (
+              <>
+                <ActionIcon variant="subtle" color="gray" onClick={edit.open} aria-label="Modifier le nœud"><IconPencil size={18} /></ActionIcon>
+                <ActionIcon variant="subtle" color="red" loading={remove.isPending} aria-label="Supprimer le nœud"
+                  onClick={() => confirm(`Supprimer le nœud « ${current.code} » ? Il doit être vide (ni enfant, ni produit).`) && remove.mutate(current.code)}><IconTrash size={18} /></ActionIcon>
+              </>
+            )}
+            {current && !admin && <ActionIcon variant="subtle" color="gray" onClick={edit.open} aria-label="Voir le nœud"><IconEye size={18} /></ActionIcon>}
+          </Group>
+          <Group gap="md" wrap="nowrap">
+            {current && <Text size="sm" c="dimmed" className="q-breadcrumb">{current.path.split('/').join(' / ')}</Text>}
+            {admin && <Button leftSection={<IconPlus size={14} />} onClick={add.open}>Nouveau nœud</Button>}
+          </Group>
+        </Group>
+        {/* Un nœud parent liste ses sous-nœuds ; une feuille, ses produits. */}
+        {!current || children.length ? (
+          <Card withBorder radius="sm" p={0}>
+            <Table highlightOnHover verticalSpacing="md" className="q-table-flat">
+              <Table.Thead><Table.Tr><Table.Th>Nom</Table.Th><Table.Th>Code</Table.Th><Table.Th w={200}>Nombre de produits</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>
+                {children.map((c) => (
+                  <Table.Tr key={c.code} onClick={() => { setSelected(c.code); if (c.parent) tree.expand(c.parent) }} style={{ cursor: 'pointer' }}>
+                    <Table.Td fw={500}>{categoryLabel(c)}</Table.Td>
+                    <Table.Td><Text size="xs" ff="monospace" c="dimmed">{c.code}</Text></Table.Td>
+                    <Table.Td><ProductCount code={c.code} /></Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+            <Group className="q-table-footer"><Text size="md">{children.length} {children.length > 1 ? 'nœuds' : 'nœud'}</Text></Group>
           </Card>
-        </Grid.Col>
-        <Grid.Col span={{ base: 12, md: 7 }}>
-          {selected ? <NodePanel key={selected} code={selected} onDeleted={() => setSelected(null)} />
-            : <Text c="dimmed">Choisissez un nœud dans l'arbre.</Text>}
-        </Grid.Col>
-      </Grid>
+        ) : <NodeProducts code={current.code} />}
+      </Stack>
       <NewNode opened={adding} parent={selected} onClose={add.close} onCreated={setSelected} />
-    </Stack>
+      <Modal opened={editing && !!current} onClose={edit.close} size="xl" title={<Text fw={600}>{current ? categoryLabel(current) : ''}</Text>}>
+        {current && <NodePanel key={current.code} code={current.code} onDeleted={() => { edit.close(); setSelected(null) }} />}
+      </Modal>
+    </Group>
+  )
+}
+
+/** Nombre de produits d'un nœud, sous-nœuds compris (la recherche le compte). */
+function ProductCount({ code }: { code: string }) {
+  const r = useQuery({ queryKey: ['category-count', code], staleTime: 30_000,
+    queryFn: () => unwrap(api.POST('/products/search', { body: { filter: { category: code }, size: 1 } })) })
+  return <Text size="md">{r.data ? r.data.total.toLocaleString('fr-FR') : '…'}</Text>
+}
+
+/** Produits d'une feuille, par pages de 50. */
+function NodeProducts({ code }: { code: string }) {
+  const results = useInfiniteQuery({
+    queryKey: ['category-products', code],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => unwrap(api.POST('/products/search', { body: { filter: { category: code }, size: 50, ...(pageParam ? { after: pageParam } : {}) } })),
+    getNextPageParam: (last) => last.next ?? undefined
+  })
+  const items = results.data?.pages.flatMap((p) => p.items) ?? []
+  const total = results.data?.pages[0]?.total ?? 0
+  return (
+    <Card withBorder radius="sm" p={0}>
+      <Table highlightOnHover verticalSpacing="md" className="q-table-flat">
+        <Table.Thead><Table.Tr><Table.Th>Code</Table.Th><Table.Th w={160}>Version</Table.Th></Table.Tr></Table.Thead>
+        <Table.Tbody>
+          {items.map((p) => (
+            <Table.Tr key={p.code}>
+              <Table.Td><Anchor component={Link} to={`/products/${encodeURIComponent(p.code)}`} ff="monospace" size="sm">{p.code}</Anchor></Table.Td>
+              <Table.Td>{p.version}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {!items.length && !results.isPending && <Text c="dimmed" ta="center" py="xl">Aucun produit dans ce nœud</Text>}
+      <Group className="q-table-footer" justify="space-between">
+        <Text size="md">{total.toLocaleString('fr-FR')} {total > 1 ? 'produits' : 'produit'}</Text>
+        {results.hasNextPage && <Button variant="light" loading={results.isFetchingNextPage} onClick={() => results.fetchNextPage()}>Afficher plus</Button>}
+      </Group>
+    </Card>
   )
 }
 
