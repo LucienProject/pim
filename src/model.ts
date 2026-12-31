@@ -19,8 +19,8 @@ export type Completeness = { id: number; code: string; typeId: number; attribute
 export type LinkType = { id: number; code: string; typeId: number; target: 'product' | 'asset'; targetTypeId: number | null; maxItems: number | null }
 export type Locale = { id: number; code: string; fallback_id: number | null }
 export type Category = { id: number; parent_id: number | null; code: string }
-/** Nature d'un type de document : produits, nœuds de l'arborescence, variantes de produits, ou valeurs de liste. */
-export type TypeKind = 'product' | 'category' | 'variant' | 'value'
+/** Nature d'un type de document : produits, nœuds de l'arborescence, variantes de produits, valeurs de liste, ou médias. */
+export type TypeKind = 'product' | 'category' | 'variant' | 'value' | 'asset'
 /** Un type de produit peut accepter des variantes d'un type de variante. */
 export type DocumentType = { id: number; code: string; kind: TypeKind; variantTypeId: number | null }
 export type Model = {

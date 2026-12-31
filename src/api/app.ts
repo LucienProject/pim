@@ -9,7 +9,7 @@ import { CategoriesController } from './categories.controller.ts'
 import { ErrorFilter } from './errors.filter.ts'
 import { ExportsController } from './exports.controller.ts'
 import { ImportsController, UPLOAD_TYPES } from './imports.controller.ts'
-import { MEDIA_TYPES, MediaController } from './media.controller.ts'
+import { MEDIA_TYPES, MediaController, MediaFolderController } from './media.controller.ts'
 import type { Pim } from './context.ts'
 import { Jobs } from './jobs.ts'
 import { ModelController } from './model.controller.ts'
@@ -17,7 +17,7 @@ import { ProductsController } from './products.controller.ts'
 import { UsersController } from './users.controller.ts'
 
 @Module({
-  controllers: [AuthController, UsersController, ModelController, ProductsController, CategoriesController, ExportsController, ImportsController, MediaController],
+  controllers: [AuthController, UsersController, ModelController, ProductsController, CategoriesController, ExportsController, ImportsController, MediaController, MediaFolderController],
   providers: [Jobs, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter }]
 })
 class AppModule {}

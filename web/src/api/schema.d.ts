@@ -702,7 +702,7 @@ export interface paths {
         delete: operations["deleteMediaBy_code"];
         options?: never;
         head?: never;
-        /** Renommer un média */
+        /** Modifier un média : nom, type, nœud, étiquettes, valeurs */
         patch: operations["patchMediaBy_code"];
         trace?: never;
     };
@@ -721,6 +721,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/media-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Arbre des médias, parents avant enfants */
+        get: operations["getMediaFolders"];
+        put?: never;
+        /** Créer un nœud de l'arbre des médias */
+        post: operations["postMediaFolders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media-folders/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Supprimer un nœud vide */
+        delete: operations["deleteMediaFoldersBy_code"];
+        options?: never;
+        head?: never;
+        /** Renommer ou déplacer un nœud */
+        patch: operations["patchMediaFoldersBy_code"];
         trace?: never;
     };
     "/media/{code}/thumbnail/{size}": {
@@ -1036,7 +1072,7 @@ export interface components {
         DocumentTypeSummary: {
             code: string;
             /** @enum {string} */
-            kind: "product" | "category" | "variant" | "value";
+            kind: "product" | "category" | "variant" | "value" | "asset";
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
@@ -1134,7 +1170,7 @@ export interface components {
         DocumentTypeCreate: {
             code: string;
             /** @enum {string} */
-            kind?: "product" | "category" | "variant" | "value";
+            kind?: "product" | "category" | "variant" | "value" | "asset";
             /** @description libellé par code de langue */
             labels?: {
                 [key: string]: string;
@@ -1248,10 +1284,21 @@ export interface components {
             createdAt: string;
             finishedAt: string | null;
         };
+        Folder: {
+            code: string;
+            parent: string | null;
+            path: string;
+            position: number;
+            /** @description libellé par code de langue */
+            labels: {
+                [key: string]: string;
+            };
+            media: number;
+        };
         DocumentType: {
             code: string;
             /** @enum {string} */
-            kind: "product" | "category" | "variant" | "value";
+            kind: "product" | "category" | "variant" | "value" | "asset";
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
@@ -1331,6 +1378,17 @@ export interface components {
             createdAt: string;
             file: string;
             thumbnail: string | null;
+            /** @description type de média */
+            type: string | null;
+            /** @description nœud de l'arbre des médias */
+            folder: string | null;
+            /** @description étiquettes saisies */
+            tags: string[];
+            /** @description étiquettes posées par l'étiqueteur automatique */
+            autoTags: {
+                tag: string;
+                confidence: number | null;
+            }[];
         };
         AssetDetail: {
             code: string;
@@ -1352,6 +1410,25 @@ export interface components {
             createdAt: string;
             file: string;
             thumbnail: string | null;
+            /** @description type de média */
+            type: string | null;
+            /** @description nœud de l'arbre des médias */
+            folder: string | null;
+            /** @description étiquettes saisies */
+            tags: string[];
+            /** @description étiquettes posées par l'étiqueteur automatique */
+            autoTags: {
+                tag: string;
+                confidence: number | null;
+            }[];
+            values: {
+                [key: string]: components["schemas"]["Value"];
+            };
+            translations: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["Value"];
+                };
+            };
             usedBy: {
                 total: number;
                 products: {
@@ -1773,6 +1850,37 @@ export interface components {
         getCategories200: components["schemas"]["Category"][];
         patchMediaBy_codeBody: {
             name?: string | null;
+            /** @description les valeurs des attributs que le nouveau type ne porte pas sont retirées */
+            type?: string | null;
+            folder?: string | null;
+            /** @description remplace les étiquettes saisies (les automatiques restent) */
+            tags?: string[];
+            values?: {
+                [key: string]: components["schemas"]["Value"] | null;
+            };
+            translations?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["Value"] | null;
+                };
+            };
+        };
+        getMediaFolders200: components["schemas"]["Folder"][];
+        postMediaFoldersBody: {
+            code: string;
+            parent?: string | null;
+            position?: number;
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+        };
+        patchMediaFoldersBy_codeBody: {
+            parent?: string | null;
+            position?: number;
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
         };
         getExports200: components["schemas"]["Export"][];
         getImports200: components["schemas"]["Import"][];
@@ -4790,6 +4898,9 @@ export interface operations {
                 search?: string;
                 after?: string;
                 limit?: number;
+                folder?: string;
+                tags?: string;
+                type?: string;
             };
             header?: never;
             path?: never;
@@ -4823,6 +4934,8 @@ export interface operations {
                 name: string;
                 code?: string;
                 title?: string;
+                type?: string;
+                folder?: string;
             };
             header?: never;
             path?: never;
@@ -5026,6 +5139,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
         };
     };
     getMediaBy_codeFile: {
@@ -5060,6 +5182,233 @@ export interface operations {
             };
             /** @description Introuvable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMediaFolders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["getMediaFolders200"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postMediaFolders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postMediaFoldersBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Folder"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteMediaFoldersBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchMediaFoldersBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["patchMediaFoldersBy_codeBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Folder"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

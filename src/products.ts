@@ -361,7 +361,8 @@ export function toCodes(model: Model, rows: { locale_id: number; values: Record<
 // Les produits et les nœuds rangent leurs valeurs de la même façon : une ligne par langue, clés = identifiants d'attribut.
 export const VALUES = {
   product: { table: 'product_values', owner: 'product_id' },
-  category: { table: 'category_values', owner: 'category_id' }
+  category: { table: 'category_values', owner: 'category_id' },
+  asset: { table: 'asset_values', owner: 'asset_id' }
 } as const
 type Store = (typeof VALUES)[keyof typeof VALUES]
 

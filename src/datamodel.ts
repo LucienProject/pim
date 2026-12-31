@@ -438,8 +438,9 @@ export async function createDocumentType(t: Tenant, input: DocumentTypeInput): P
     if (!CODE.test(input.code)) throw new InvalidError(`code de type « ${input.code} » invalide : lettres, chiffres et _, en commençant par une lettre`)
     if (model.byCode.types.has(input.code)) throw new ConflictError(`le type « ${input.code} » existe déjà`)
     const kind = input.kind ?? 'product'
-    if (!['product', 'category', 'variant', 'value'].includes(kind)) throw new InvalidError(`nature « ${kind} » inconnue : product, category, variant ou value`)
+    if (!['product', 'category', 'variant', 'value', 'asset'].includes(kind)) throw new InvalidError(`nature « ${kind} » inconnue : product, category, variant, value ou asset`)
     if (kind === 'value') assertLinksOnly(input)
+    if (kind === 'asset') assertAssetType(input)
     const { rows: [d] } = await c.query<{ id: number }>(
       'INSERT INTO document_type (code, kind, labels, variant_type_id) VALUES ($1, $2, $3, $4) RETURNING id',
       [input.code, kind, labelsOf(model, input.labels ?? {}), variantTypeOf(model, kind, input.variantType ?? null)])
@@ -455,6 +456,7 @@ export async function patchDocumentType(t: Tenant, code: string, patch: Document
   return editModel(t, async (c, model) => {
     const d = typeOf(model, code)
     if (d.kind === 'value') assertLinksOnly(patch)
+    if (d.kind === 'asset') assertAssetType(patch)
     if (patch.labels) await c.query('UPDATE document_type SET labels = $2 WHERE id = $1', [d.id, labelsOf(model, patch.labels)])
     if (patch.variantType !== undefined) {
       const next = variantTypeOf(model, d.kind, patch.variantType)
@@ -496,7 +498,8 @@ export async function deleteDocumentType(t: Tenant, code: string): Promise<void>
   await editModel(t, async (c, model) => {
     const d = typeOf(model, code)
     const { rows: [used] } = await c.query<{ n: number }>(
-      `SELECT (SELECT count(*) FROM product WHERE document_type_id = $1) + (SELECT count(*) FROM category WHERE document_type_id = $1) AS n`, [d.id])
+      `SELECT (SELECT count(*) FROM product WHERE document_type_id = $1) + (SELECT count(*) FROM category WHERE document_type_id = $1)
+            + (SELECT count(*) FROM asset WHERE document_type_id = $1) AS n`, [d.id])
     if (Number(used!.n) > 0) throw new ConflictError(`le type « ${code} » est utilisé par ${used!.n} ${ownersOf(d.kind)}`)
     const users = [...model.types.values()].filter((x) => x.variantTypeId === d.id).map((x) => `« ${x.code} »`)
     if (users.length) throw new ConflictError(`le type « ${code} » est le type de variante de ${users.join(', ')}`)
@@ -511,12 +514,19 @@ export async function deleteDocumentType(t: Tenant, code: string): Promise<void>
 // ---- Outils ----
 
 /** Ce que décrit un type, pour les messages. */
-const ownersOf = (kind: TypeKind) => ({ product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste' })[kind]
+const ownersOf = (kind: TypeKind) => ({ product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste', asset: 'médias' })[kind]
 
 /** Un type de valeur ne porte que des libellés et des types de lien. */
 function assertLinksOnly(input: { attributes?: unknown[]; groups?: unknown[]; completeness?: unknown[]; variantType?: string | null }) {
   if (input.attributes?.length || input.groups?.length || input.completeness?.length || input.variantType) {
     throw new InvalidError('un type de valeur ne porte que des types de lien : ni attributs, ni groupes, ni complétudes, ni variantes')
+  }
+}
+
+/** Un type de média porte des attributs et des groupes ; pas encore de liens ni de complétudes. */
+function assertAssetType(input: { completeness?: unknown[]; linkTypes?: unknown[]; variantType?: string | null }) {
+  if (input.completeness?.length || input.linkTypes?.length || input.variantType) {
+    throw new InvalidError('un type de média porte des attributs et des groupes : ni liens, ni complétudes, ni variantes')
   }
 }
 
@@ -706,7 +716,7 @@ async function setLinkTypes(c: pg.ClientBase, model: Model, typeId: number, list
     let targetType: number | null = null
     if (x.targetType) {
       const t = model.byCode.types.get(x.targetType)
-      if (x.target !== 'product' || !t || t.kind === 'category' || t.kind === 'value') throw new InvalidError(`type de lien « ${x.code} » : type de produit ou de variante cible « ${x.targetType} » inconnu`)
+      if (x.target !== 'product' || !t || (t.kind !== 'product' && t.kind !== 'variant')) throw new InvalidError(`type de lien « ${x.code} » : type de produit ou de variante cible « ${x.targetType} » inconnu`)
       targetType = t.id
     }
     if (x.maxItems != null && (!Number.isInteger(x.maxItems) || x.maxItems < 1)) throw new InvalidError(`type de lien « ${x.code} » : nombre maximal entier ≥ 1 attendu`)

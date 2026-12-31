@@ -20,7 +20,7 @@ const fail = (e: Error) => notifications.show({ color: 'red', message: e.message
 
 /** Après une modification du modèle : tout ce qui en dépend est relu. */
 /** Ce que décrit un type de document. */
-const KIND_LABEL = { product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste' } as const
+const KIND_LABEL = { product: 'produits', category: 'nœuds', variant: 'variantes', value: 'valeurs de liste', asset: 'médias' } as const
 
 function useRefresh() {
   const queries = useQueryClient()
@@ -524,6 +524,8 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   if (type.error) return <Alert color="red">{type.error.message}</Alert>
   if (!type.data) return null
   const isValueType = type.data.kind === 'value'
+  // Un type de média porte des attributs et des groupes, pas (encore) de liens ni de complétudes.
+  const isAssetType = type.data.kind === 'asset'
   return (
     <Card withBorder>
       <Stack>
@@ -544,8 +546,8 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           <Tabs.List>
             {!isValueType && <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>}
             {!isValueType && <Tabs.Tab value="groups">Groupes ({groups.length})</Tabs.Tab>}
-            <Tabs.Tab value="links">Liens ({linkTypes.length})</Tabs.Tab>
-            {!isValueType && <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>}
+            {!isAssetType && <Tabs.Tab value="links">Liens ({linkTypes.length})</Tabs.Tab>}
+            {!isValueType && !isAssetType && <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>}
           </Tabs.List>
           <Tabs.Panel value="attributes" pt="md">
             <Stack>
@@ -702,7 +704,7 @@ function NewItem({ what, taken, locale, onAdd }: { what: 'groupe' | 'complétude
 
 function NewType({ opened, locale, onClose, onCreated }: { opened: boolean; locale: string; onClose: () => void; onCreated: (code: string) => void }) {
   const refresh = useRefresh()
-  const [form, setForm] = useState({ code: '', label: '', kind: 'product' as 'product' | 'category' | 'variant' | 'value' })
+  const [form, setForm] = useState({ code: '', label: '', kind: 'product' as 'product' | 'category' | 'variant' | 'value' | 'asset' })
   useEffect(() => { if (opened) setForm({ code: '', label: '', kind: 'product' }) }, [opened])
   const create = useMutation({
     mutationFn: () => unwrap(api.POST('/document-types', { body: { code: form.code, kind: form.kind, labels: form.label ? { [locale]: form.label } : {} } })),
@@ -715,7 +717,7 @@ function NewType({ opened, locale, onClose, onCreated }: { opened: boolean; loca
         <TextInput label="Code" required value={form.code} onChange={(e) => setForm({ ...form, code: e.currentTarget.value })} />
         <TextInput label={`Libellé (${locale})`} value={form.label} onChange={(e) => setForm({ ...form, label: e.currentTarget.value })} />
         <Select label="Nature" allowDeselect={false} value={form.kind} onChange={(v) => v && setForm({ ...form, kind: v as typeof form.kind })}
-          data={[{ value: 'product', label: 'Produits' }, { value: 'variant', label: 'Variantes de produits' }, { value: 'category', label: "Nœuds de l'arborescence" }, { value: 'value', label: 'Valeurs de liste (liens seulement)' }]} />
+          data={[{ value: 'product', label: 'Produits' }, { value: 'variant', label: 'Variantes de produits' }, { value: 'category', label: "Nœuds de l'arborescence" }, { value: 'value', label: 'Valeurs de liste (liens seulement)' }, { value: 'asset', label: 'Médias' }]} />
         <Group justify="flex-end"><Button loading={create.isPending} disabled={!form.code} onClick={() => create.mutate()}>Créer</Button></Group>
       </Stack>
     </Modal>

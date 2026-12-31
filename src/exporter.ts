@@ -305,12 +305,14 @@ async function writeZip(
 
 /** Médias liés aux produits exportés : leur description (les fichiers se téléchargent par l'API). */
 async function* mediaFile(c: pg.ClientBase, runId: number): AsyncGenerator<string> {
-  yield BOM + csvLine(['code', 'name', 'file_name', 'mime_type', 'size', 'checksum', 'width', 'height'])
+  yield BOM + csvLine(['code', 'name', 'file_name', 'mime_type', 'size', 'checksum', 'width', 'height', 'folder', 'type', 'tags'])
   const { rows } = await c.query(
-    `SELECT DISTINCT a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height
-     FROM export_product ep JOIN product_link pl ON pl.product_id = ep.product_id JOIN asset a ON a.id = pl.target_asset_id
-     WHERE ep.run_id = $1 ORDER BY a.code`, [runId])
-  for (const a of rows) yield csvLine([a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height])
+    `SELECT a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height,
+            (SELECT f.code FROM asset_folder f WHERE f.id = a.folder_id) AS folder, (SELECT d.code FROM document_type d WHERE d.id = a.document_type_id) AS type,
+            array(SELECT g.tag FROM asset_tag g WHERE g.asset_id = a.id ORDER BY g.tag) AS tags
+     FROM asset a WHERE a.id IN (SELECT pl.target_asset_id FROM export_product ep JOIN product_link pl ON pl.product_id = ep.product_id WHERE ep.run_id = $1)
+     ORDER BY a.code`, [runId])
+  for (const a of rows) yield csvLine([a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height, a.folder, a.type, a.tags])
 }
 
 async function* treeFile(c: pg.ClientBase, runId: number, model: Model): AsyncGenerator<string> {

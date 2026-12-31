@@ -273,8 +273,24 @@ Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](
 - **Vignettes** : le worker (tâche `media`) en fait deux, en WebP (200 et 800 px, proportions gardées) ;
   le média reste `processing` jusque-là, et passe `failed` si l'image est illisible.
 - **Fichier servi sans risque** : `nosniff` et une politique de sécurité qui neutralise un SVG piégé.
-- **Droits** : tout utilisateur consulte, administrateurs et éditeurs ajoutent et renomment, seuls les
+- **Droits** : tout utilisateur consulte, administrateurs et éditeurs ajoutent et modifient, seuls les
   administrateurs suppriment. Supprimer un média le retire des fiches qui le liaient.
+- **Types de média et attributs** (migration 0014), comme les assets de l'ancien PIM : un type de nature
+  `asset` porte des attributs et des groupes. Un média reçoit un type (à l'envoi, `?type=`, ou ensuite) et
+  des valeurs (`values`, `translations` de `PATCH /v1/media/:code`), contrôlées comme celles d'une fiche.
+  Changer de type retire les valeurs des attributs que le nouveau type ne porte pas ; un attribut retiré du
+  type quitte ses médias en arrière-plan.
+- **Arbre des médias** (`/v1/media-folders`), comme le catalogue des médias de l'ancien PIM : un arbre
+  distinct de l'arborescence des produits. Un média occupe au plus un nœud (`?folder=` à l'envoi, `folder`
+  ensuite) ; un nœud qui range des médias ou des sous-nœuds ne se supprime pas ; les boucles sont refusées.
+- **Étiquettes** : saisies (`tags`, en minuscules, 100 au plus), ou posées par un étiqueteur automatique avec
+  un taux de confiance (`autoTags`), comme le faisait Azure Vision dans l'ancien PIM. Aucun étiqueteur n'est
+  branché : le PIM tourne sans service externe ; `setAssetTagger()` ([src/media.ts](src/media.ts)) en accueille
+  un, que le worker appelle sur chaque image. Une étiquette saisie l'emporte sur la même automatique.
+- **Recherche des médias** (`GET /v1/media`) : nom, code, fichier ou étiquette ; filtres par branche de
+  l'arbre (sous-nœuds compris, `-` = non rangés), étiquettes (toutes requises) et type (`-` = sans type).
+  Sur 200 000 médias : 1 à 30 ms par page de 60, filtres compris. Dans l'export d'un canal, `medias.csv`
+  donne aussi le nœud, le type et les étiquettes de chaque média.
 - **Types de lien**, définis par type de document : vers des médias, ou vers des produits (d'un type
   donné, ou de tous), avec un nombre maximal facultatif. Supprimer un type de lien retire ses liens des
   fiches ; sa cible ne change plus une fois des liens posés.
@@ -548,7 +564,8 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Modèle enrichi : la fiche charge la liste
   de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
   groupes du dernier niveau ; ici, tout niveau est permis.
-- Médias et liens : les médias n'ont ni attributs, ni classement, ni étiquettes ; les liens des nœuds et
+- Médias et liens : les médias ne portent pas de liens, n'ont pas de complétude, et ne s'importent pas par
+  fichier ; la recherche ne filtre pas sur leurs valeurs d'attributs ; les liens des nœuds et
   des valeurs de liste n'ont pas d'historique ; à l'import, un produit lié doit exister ou figurer dans le même
   lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
   type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).

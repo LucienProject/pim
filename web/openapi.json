@@ -678,7 +678,8 @@
               "product",
               "category",
               "variant",
-              "value"
+              "value",
+              "asset"
             ]
           },
           "labels": {
@@ -1036,7 +1037,8 @@
               "product",
               "category",
               "variant",
-              "value"
+              "value",
+              "asset"
             ]
           },
           "labels": {
@@ -1492,6 +1494,52 @@
           "finishedAt"
         ]
       },
+      "Folder": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "libellé par code de langue"
+          },
+          "media": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "code",
+          "parent",
+          "path",
+          "position",
+          "labels",
+          "media"
+        ]
+      },
       "DocumentType": {
         "type": "object",
         "properties": {
@@ -1504,7 +1552,8 @@
               "product",
               "category",
               "variant",
-              "value"
+              "value",
+              "asset"
             ]
           },
           "labels": {
@@ -1844,6 +1893,49 @@
               "string",
               "null"
             ]
+          },
+          "type": {
+            "description": "type de média",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "nœud de l'arbre des médias",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "étiquettes saisies"
+          },
+          "autoTags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tag": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "tag",
+                "confidence"
+              ]
+            },
+            "description": "étiquettes posées par l'étiqueteur automatique"
           }
         },
         "required": [
@@ -1859,7 +1951,11 @@
           "error",
           "createdAt",
           "file",
-          "thumbnail"
+          "thumbnail",
+          "type",
+          "folder",
+          "tags",
+          "autoTags"
         ]
       },
       "AssetDetail": {
@@ -1941,6 +2037,73 @@
               "null"
             ]
           },
+          "type": {
+            "description": "type de média",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "nœud de l'arbre des médias",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "étiquettes saisies"
+          },
+          "autoTags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tag": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "tag",
+                "confidence"
+              ]
+            },
+            "description": "étiquettes posées par l'étiqueteur automatique"
+          },
+          "values": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Value"
+            }
+          },
+          "translations": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/components/schemas/Value"
+              }
+            }
+          },
           "usedBy": {
             "type": "object",
             "properties": {
@@ -1988,6 +2151,12 @@
           "createdAt",
           "file",
           "thumbnail",
+          "type",
+          "folder",
+          "tags",
+          "autoTags",
+          "values",
+          "translations",
           "usedBy"
         ]
       },
@@ -3701,6 +3870,135 @@
                 "type": "null"
               }
             ]
+          },
+          "type": {
+            "description": "les valeurs des attributs que le nouveau type ne porte pas sont retirées",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "remplace les étiquettes saisies (les automatiques restent)",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "values": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Value"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "translations": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Value"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "getMediaFolders200": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Folder"
+        }
+      },
+      "postMediaFoldersBody": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,150}$"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "libellé par code de langue"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "patchMediaFoldersBy_codeBody": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "libellé par code de langue"
           }
         },
         "additionalProperties": false
@@ -7385,6 +7683,24 @@
               "type": "string",
               "maxLength": 255
             }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "type de média",
+              "type": "string"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "nœud de l'arbre des médias",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -7477,6 +7793,7 @@
             "in": "query",
             "required": false,
             "schema": {
+              "description": "nom, code, nom de fichier, ou étiquette exacte",
               "type": "string"
             }
           },
@@ -7497,6 +7814,33 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 500
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "nœud de l'arbre des médias, sous-nœuds compris ; « - » = non rangés",
+              "type": "string"
+            }
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "étiquettes séparées par des virgules : toutes requises",
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "type de média ; « - » = sans type",
+              "type": "string"
             }
           }
         ],
@@ -7576,7 +7920,7 @@
         }
       },
       "patch": {
-        "summary": "Renommer un média",
+        "summary": "Modifier un média : nom, type, nœud, étiquettes, valeurs",
         "tags": [
           "Médias"
         ],
@@ -7645,6 +7989,16 @@
           },
           "404": {
             "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
             "content": {
               "application/json": {
                 "schema": {
@@ -7751,6 +8105,271 @@
           },
           "404": {
             "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media-folders": {
+      "get": {
+        "summary": "Arbre des médias, parents avant enfants",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "getMediaFolders",
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getMediaFolders200"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Créer un nœud de l'arbre des médias",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "postMediaFolders",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postMediaFoldersBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Folder"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media-folders/{code}": {
+      "patch": {
+        "summary": "Renommer ou déplacer un nœud",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "patchMediaFoldersBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/patchMediaFoldersBy_codeBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Folder"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Supprimer un nœud vide",
+        "tags": [
+          "Médias"
+        ],
+        "operationId": "deleteMediaFoldersBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
             "content": {
               "application/json": {
                 "schema": {

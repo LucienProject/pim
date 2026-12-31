@@ -10,9 +10,10 @@ import type { FastifyReply } from 'fastify'
 import type { z } from 'zod'
 import { ConflictError, InvalidError, NotFoundError } from '../errors.ts'
 import { createAsset, deleteAsset, findAsset, getAsset, listAssets, originalPath, patchAsset, THUMBNAILS, thumbnailPath, type ThumbnailSize } from '../media.ts'
+import { createFolder, deleteFolder, listFolders, patchFolder } from '../asset-folders.ts'
 import { enqueue } from '../queue.ts'
 import { Ctx, requireFullAccess, type Pim } from './context.ts'
-import { MediaList, MediaPatch, MediaUpload } from './schemas.ts'
+import { FolderCreate, FolderPatch, MediaList, MediaPatch, MediaUpload } from './schemas.ts'
 import { Zod } from './zod.pipe.ts'
 
 /** Types de contenu reçus en flux pour un média (voir app.ts), en plus de ceux des imports. */
@@ -31,7 +32,7 @@ export class MediaController {
     if (!(body instanceof Readable)) throw new InvalidError('corps attendu : le fichier, avec son Content-Type')
     const source = join(await mkdtemp(join(tmpdir(), 'pim-media-')), 'file')
     await pipeline(body, createWriteStream(source))
-    const { asset, thumbnails } = await createAsset(pim.tenant, { source, fileName: q.name, code: q.code, name: q.title })
+    const { asset, thumbnails } = await createAsset(pim.tenant, { source, fileName: q.name, code: q.code, name: q.title, type: q.type, folder: q.folder })
     if (thumbnails) await enqueue('media', pim.tenant.code, { code: asset.code })
     reply.status(201)
     return asset
@@ -39,7 +40,7 @@ export class MediaController {
 
   @Get()
   list(@Ctx() pim: Pim, @Query(new Zod(MediaList)) q: z.infer<typeof MediaList>) {
-    return listAssets(pim.tenant, { search: q.search, after: q.after ? Number(q.after) : undefined, limit: q.limit })
+    return listAssets(pim.tenant, { search: q.search, after: q.after ? Number(q.after) : undefined, limit: q.limit, folder: q.folder, tags: q.tags, type: q.type })
   }
 
   @Get(':code')
@@ -82,5 +83,31 @@ export class MediaController {
     await access(path).catch(() => { throw new NotFoundError(`pas de vignette pour le média « ${code} »`) })
     reply.header('cache-control', 'private, max-age=3600')
     return new StreamableFile(createReadStream(path), { type: 'image/webp' })
+  }
+}
+
+/** Arbre des médias : consultable par tous, modifiable avec l'accès complet (comme l'arborescence). */
+@Controller('media-folders')
+export class MediaFolderController {
+  @Get()
+  list(@Ctx() pim: Pim) { return listFolders(pim.tenant) }
+
+  @Post()
+  async create(@Ctx() pim: Pim, @Body(new Zod(FolderCreate)) body: z.infer<typeof FolderCreate>, @Res({ passthrough: true }) reply: FastifyReply) {
+    requireFullAccess(pim)
+    reply.status(201)
+    return createFolder(pim.tenant, body)
+  }
+
+  @Patch(':code')
+  patch(@Ctx() pim: Pim, @Param('code') code: string, @Body(new Zod(FolderPatch)) body: z.infer<typeof FolderPatch>) {
+    requireFullAccess(pim)
+    return patchFolder(pim.tenant, code, body)
+  }
+
+  @Delete(':code') @HttpCode(204)
+  async remove(@Ctx() pim: Pim, @Param('code') code: string) {
+    requireFullAccess(pim)
+    await deleteFolder(pim.tenant, code)
   }
 }

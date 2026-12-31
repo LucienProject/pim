@@ -13,7 +13,7 @@ type Purge = {
   id: number; attribute_id: number | null; document_type_id: number | null; locale_id: number | null
   /** Une seule valeur de liste à retirer (attribut option ou options), sinon tout l'attribut. */
   option_code: string | null
-  description: string; cursor: number; kind: 'product' | 'category' | 'variant' | null
+  description: string; cursor: number; kind: 'product' | 'category' | 'variant' | 'value' | 'asset' | null
 }
 
 // Retire la valeur $3 de l'attribut $2 : clé effacée pour un choix simple, élément retiré d'un choix
@@ -92,22 +92,24 @@ async function batch(c: pg.ClientBase, purge: Purge): Promise<number | null> {
     'SELECT cursor::int, status FROM value_purge WHERE id = $1 FOR UPDATE', [purge.id])
   if (!state || state.status !== 'pending') return null
 
-  // Les nœuds sont peu nombreux et sans version : une seule requête.
-  if (purge.kind === 'category' || (purge.locale_id !== null && state.cursor === 0)) {
-    if (purge.kind === 'category') {
+  // Les nœuds et les médias sont sans version ni index : une seule requête.
+  if (purge.kind === 'category' || purge.kind === 'asset' || (purge.locale_id !== null && state.cursor === 0)) {
+    if (purge.kind === 'category' || purge.kind === 'asset') {
+      const [values, owner, table] = purge.kind === 'category' ? ['category_values', 'category_id', 'category'] : ['asset_values', 'asset_id', 'asset']
       if (purge.option_code !== null) {
-        await c.query(`UPDATE category_values SET values = ${WITHOUT_OPTION}
-                       WHERE category_id IN (SELECT id FROM category WHERE document_type_id = $1) AND ${HAS_OPTION}`,
+        await c.query(`UPDATE ${values} SET values = ${WITHOUT_OPTION}
+                       WHERE ${owner} IN (SELECT id FROM ${table} WHERE document_type_id = $1) AND ${HAS_OPTION}`,
           [purge.document_type_id, String(purge.attribute_id), purge.option_code])
       } else {
-        await c.query(`UPDATE category_values SET values = values - $2::text
-                       WHERE category_id IN (SELECT id FROM category WHERE document_type_id = $1) AND values ? $2::text`,
+        await c.query(`UPDATE ${values} SET values = values - $2::text
+                       WHERE ${owner} IN (SELECT id FROM ${table} WHERE document_type_id = $1) AND values ? $2::text`,
           [purge.document_type_id, String(purge.attribute_id)])
       }
       await finish(c, purge.id)
       return null
     }
     await c.query('DELETE FROM category_values WHERE locale_id = $1', [purge.locale_id])
+    await c.query('DELETE FROM asset_values WHERE locale_id = $1', [purge.locale_id])
   }
 
   // Produits verrouillés dans l'ordre des identifiants, avant leurs valeurs : le même ordre qu'une écriture.

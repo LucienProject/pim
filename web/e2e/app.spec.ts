@@ -526,3 +526,52 @@ test('listes de valeurs : export CSV depuis le modèle, puis import d’une nouv
     await api(page, 'DELETE', '/attributes/color/options/e2e_turquoise')
   }
 })
+
+test('médias : un nœud de l’arbre des médias, un fichier rangé dedans, son type, une étiquette et un attribut', async ({ page }) => {
+  // Une place parmi les 10 000 attributs du client de démonstration.
+  expect((await api(page, 'DELETE', '/attributes/attr_9996')).status()).toBe(204)
+  expect((await api(page, 'POST', '/attributes', { code: 'credit_e2e', dataType: 'text', labels: { fr_FR: 'Crédit photo' } })).status()).toBe(201)
+  expect((await api(page, 'POST', '/document-types', { code: 'visuel_e2e', kind: 'asset', labels: { fr_FR: 'Visuel' }, attributes: ['credit_e2e'] })).status()).toBe(201)
+  try {
+    await login(page)
+    await page.getByRole('link', { name: 'Médias' }).click()
+    await page.getByLabel('Code du nouveau nœud').fill('e2e_campagne')
+    await page.getByRole('button', { name: 'Créer le nœud' }).click()
+    await expect(page.getByLabel('Nœud e2e_campagne', { exact: true })).toBeVisible()
+    const file = `${state}/visuel-e2e.png`
+    writeFileSync(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
+    await page.locator('input[type=file]').setInputFiles(file)
+    await expect(page.getByText('1 fichier(s) ajouté(s)')).toBeVisible()
+    await expect(page.getByLabel('Nœud e2e_campagne', { exact: true })).toContainText('1')
+
+    await page.getByLabel('Média visuel-e2e', { exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('combobox', { name: 'Type de média' }).click()
+    await page.getByRole('option', { name: 'Visuel' }).click()
+    await dialog.getByLabel('Étiquettes').fill('Campagne été')
+    await dialog.getByLabel('Étiquettes').press('Enter')
+    await dialog.getByText(/^Tous \(/).click()
+    await dialog.getByLabel('credit_e2e').fill('Studio Nord')
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(page.getByText('Média enregistré')).toBeVisible()
+    await shot(page, '22-media-detail')
+    const a = await (await api(page, 'GET', '/media/visuel-e2e')).json()
+    expect([a.type, a.folder, a.tags, a.values]).toEqual(['visuel_e2e', 'e2e_campagne', ['campagne été'], { credit_e2e: 'Studio Nord' }])
+    // Échap ferme d'abord la liste des étiquettes, puis la fenêtre.
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+
+    // Filtre par étiquette, depuis tous les médias.
+    await page.getByText('Tous les médias', { exact: true }).click()
+    await page.getByRole('combobox', { name: 'Étiquettes' }).fill('campagne été')
+    await page.getByRole('combobox', { name: 'Étiquettes' }).press('Enter')
+    await expect(page.getByLabel(/^Média /)).toHaveCount(1)
+    await shot(page, '23-medias-filtres')
+  } finally {
+    await api(page, 'DELETE', '/media/visuel-e2e')
+    await api(page, 'DELETE', '/media-folders/e2e_campagne')
+    await api(page, 'DELETE', '/document-types/visuel_e2e')
+    await api(page, 'DELETE', '/attributes/credit_e2e')
+  }
+})

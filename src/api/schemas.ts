@@ -67,7 +67,7 @@ export const ExportStart = z.strictObject({
 
 // ---- Modèle de données ----
 const dataType = z.enum(['text', 'option', 'options', 'number', 'boolean', 'date']).describe('options = choix multiple dans une liste')
-const kind = z.enum(['product', 'category', 'variant', 'value'])
+const kind = z.enum(['product', 'category', 'variant', 'value', 'asset'])
 const variantType = z.string().nullable().optional().describe('types de produit : type de variante accepté (nature « variant »), ou null')
 const Labels = z.record(z.string(), z.string().max(255)).describe('libellé par code de langue')
 const Descriptions = z.record(z.string(), z.string().max(4000)).describe('description par code de langue')
@@ -127,12 +127,25 @@ export const DocumentTypePatch = z.strictObject({
 })
 export const MediaUpload = z.strictObject({
   name: z.string().min(1).max(255).describe('nom du fichier'), code: z.string().optional().describe('code du média ; tiré du nom par défaut'),
-  title: z.string().max(255).optional().describe('nom affiché')
+  title: z.string().max(255).optional().describe('nom affiché'),
+  type: z.string().optional().describe('type de média'), folder: z.string().optional().describe("nœud de l'arbre des médias")
 })
 export const MediaList = z.strictObject({
-  search: z.string().optional(), after: z.string().regex(/^\d+$/).optional(), limit: z.coerce.number().int().min(1).max(500).optional()
+  search: z.string().optional().describe('nom, code, nom de fichier, ou étiquette exacte'),
+  after: z.string().regex(/^\d+$/).optional(), limit: z.coerce.number().int().min(1).max(500).optional(),
+  folder: z.string().optional().describe("nœud de l'arbre des médias, sous-nœuds compris ; « - » = non rangés"),
+  tags: codeList.optional().describe('étiquettes séparées par des virgules : toutes requises'),
+  type: z.string().optional().describe('type de média ; « - » = sans type')
 })
-export const MediaPatch = z.strictObject({ name: z.string().max(255).nullable().optional() })
+export const MediaPatch = z.strictObject({
+  name: z.string().max(255).nullable().optional(), type: z.string().nullable().optional().describe('les valeurs des attributs que le nouveau type ne porte pas sont retirées'),
+  folder: z.string().nullable().optional(), tags: z.array(z.string().max(100)).max(100).optional().describe('remplace les étiquettes saisies (les automatiques restent)'),
+  ...values
+})
+export const FolderCreate = z.strictObject({
+  code: z.string().regex(/^[A-Za-z0-9_-]{1,150}$/), parent: z.string().nullable().optional(), position: z.number().int().optional(), labels: Labels.optional()
+})
+export const FolderPatch = z.strictObject({ parent: z.string().nullable().optional(), position: z.number().int().optional(), labels: Labels.optional() })
 
 // ---- Utilisateurs ----
 const role = z.enum(['admin', 'editor', 'reader'])
@@ -276,9 +289,14 @@ export const Asset = z.object({
   code: z.string(), name: z.string().nullable(), fileName: z.string(), mimeType: z.string(), size: z.number().int(), checksum: z.string().describe('SHA-256'),
   width: z.number().int().nullable(), height: z.number().int().nullable(),
   status: z.enum(['processing', 'ready', 'failed']).describe('processing : vignettes en cours de fabrication'), error: z.string().nullable(),
-  createdAt: date, file: z.string(), thumbnail: z.string().nullable()
+  createdAt: date, file: z.string(), thumbnail: z.string().nullable(),
+  type: z.string().nullable().describe('type de média'), folder: z.string().nullable().describe("nœud de l'arbre des médias"),
+  tags: z.array(z.string()).describe('étiquettes saisies'),
+  autoTags: z.array(z.object({ tag: z.string(), confidence: z.number().nullable() })).describe("étiquettes posées par l'étiqueteur automatique")
 })
+export const Folder = z.object({ code: z.string(), parent: z.string().nullable(), path: z.string(), position: z.number().int(), labels: Labels, media: z.number().int() })
 export const AssetDetail = Asset.extend({
+  values: z.record(z.string(), Value), translations: z.record(z.string(), z.record(z.string(), Value)),
   usedBy: z.object({ total: z.number().int(), products: z.array(z.object({ product: z.string(), link: z.string() })) })
 })
 export const AssetPage = z.object({ items: z.array(Asset), next: z.string().nullable() })
