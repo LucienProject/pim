@@ -1601,6 +1601,341 @@
           "error"
         ]
       },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null pour un jeton d’API"
+          },
+          "tenant": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "name"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "reader"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tenants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "admin",
+                    "editor",
+                    "reader"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "name",
+                "role"
+              ]
+            }
+          }
+        },
+        "required": [
+          "user",
+          "tenant",
+          "role",
+          "profile",
+          "tenants"
+        ]
+      },
+      "Signup": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "nom de la société : le code de l’espace en est tiré"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 200,
+            "description": "10 caractères au moins"
+          }
+        },
+        "required": [
+          "company",
+          "name",
+          "email",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "tenant": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "Invitation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "reader"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "date ISO 8601"
+          },
+          "link": {
+            "description": "lien à transmettre, rendu à la création seulement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "profile",
+          "expiresAt"
+        ]
+      },
+      "InvitationPreview": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "reader"
+            ]
+          },
+          "accountExists": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tenant",
+          "email",
+          "role",
+          "accountExists"
+        ]
+      },
+      "Member": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "reader"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": "string",
+            "description": "date ISO 8601"
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "role",
+          "profile",
+          "since"
+        ]
+      },
+      "Members": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            }
+          },
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            }
+          }
+        },
+        "required": [
+          "members",
+          "invitations"
+        ]
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "allCategories": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "code",
+          "allCategories",
+          "categories"
+        ]
+      },
+      "ApiToken": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "date ISO 8601"
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "date ISO 8601"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "profile",
+          "createdAt",
+          "revokedAt"
+        ]
+      },
       "getHealth200": {
         "type": "object",
         "properties": {
@@ -1619,6 +1954,235 @@
           "type": "string"
         },
         "additionalProperties": {}
+      },
+      "postAuthSwitchBody": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant"
+        ],
+        "additionalProperties": false
+      },
+      "postAuthPasswordBody": {
+        "type": "object",
+        "properties": {
+          "current": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "password": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 200,
+            "description": "10 caractères au moins"
+          }
+        },
+        "required": [
+          "current",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "postAuthPasswordResetBody": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "additionalProperties": false
+      },
+      "postAuthPasswordReset202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "sent"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "postAuthPasswordResetConfirmBody": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 200,
+            "description": "10 caractères au moins"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "postAuthInvitationsBy_tokenAcceptBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "pour un nouveau compte",
+            "type": "string",
+            "maxLength": 100
+          },
+          "password": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 200,
+            "description": "10 caractères au moins"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "postUsersInvitationsBody": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "reader"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "patchUsersBy_emailBody": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "editor",
+              "reader"
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "getProfiles200": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Profile"
+        }
+      },
+      "postProfilesBody": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "allCategories": {
+            "type": "boolean"
+          },
+          "categories": {
+            "description": "branches, sous-nœuds compris",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "patchProfilesBy_codeBody": {
+        "type": "object",
+        "properties": {
+          "allCategories": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "getTokens200": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ApiToken"
+        }
+      },
+      "postTokensBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "postTokens201": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "affiché une seule fois"
+          }
+        },
+        "required": [
+          "name",
+          "token"
+        ]
       },
       "getLocales200": {
         "type": "array",
@@ -1667,13 +2231,22 @@
       "jeton": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Jeton créé par `node src/cli.ts token`"
+        "description": "Jeton d'API, créé par un administrateur ou par `node src/cli.ts token`"
+      },
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "pim_session",
+        "description": "Session du navigateur (POST /auth/login). Les écritures exigent l'en-tête x-pim-csrf: 1."
       }
     }
   },
   "security": [
     {
       "jeton": []
+    },
+    {
+      "session": []
     }
   ],
   "paths": {
@@ -1721,6 +2294,1356 @@
         }
       }
     },
+    "/auth/signup": {
+      "post": {
+        "summary": "Créer un espace et son administrateur (ouvre la session)",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthSignup",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de tentatives",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "summary": "Se connecter (cookie de session)",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthLogin",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de tentatives",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "summary": "Se déconnecter",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthLogout",
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "summary": "Utilisateur (ou jeton) et espaces",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "getAuthMe",
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/switch": {
+      "post": {
+        "summary": "Changer d'espace",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthSwitch",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postAuthSwitchBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password": {
+      "post": {
+        "summary": "Changer son mot de passe",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthPassword",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postAuthPasswordBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password-reset": {
+      "post": {
+        "summary": "Demander un lien de réinitialisation",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthPasswordReset",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postAuthPasswordResetBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/postAuthPasswordReset202"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de tentatives",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password-reset/confirm": {
+      "post": {
+        "summary": "Choisir un nouveau mot de passe",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthPasswordResetConfirm",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postAuthPasswordResetConfirmBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/invitations/{token}": {
+      "get": {
+        "summary": "Lire une invitation",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "getAuthInvitationsBy_token",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "jeton reçu dans le lien d'invitation",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/invitations/{token}/accept": {
+      "post": {
+        "summary": "Accepter une invitation (ouvre la session)",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postAuthInvitationsBy_tokenAccept",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "jeton reçu dans le lien d'invitation",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postAuthInvitationsBy_tokenAcceptBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users": {
+      "get": {
+        "summary": "Membres et invitations en attente",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "getUsers",
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Members"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/invitations": {
+      "post": {
+        "summary": "Inviter une personne",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postUsersInvitations",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postUsersInvitationsBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/invitations/{id}": {
+      "delete": {
+        "summary": "Annuler une invitation",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "deleteUsersInvitationsBy_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "numéro",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{email}": {
+      "patch": {
+        "summary": "Changer le rôle ou le profil d'un membre",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "patchUsersBy_email",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "description": "email du membre",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/patchUsersBy_emailBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Retirer un membre de l'espace",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "deleteUsersBy_email",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "description": "email du membre",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles": {
+      "get": {
+        "summary": "Profils d'accès (branches)",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "getProfiles",
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getProfiles200"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Créer un profil d'accès",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postProfiles",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postProfilesBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/{code}": {
+      "patch": {
+        "summary": "Modifier un profil d'accès",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "patchProfilesBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/patchProfilesBy_codeBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Supprimer un profil d'accès inutilisé",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "deleteProfilesBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tokens": {
+      "get": {
+        "summary": "Jetons d'API",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "getTokens",
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getTokens200"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Créer un jeton d'API",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "postTokens",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/postTokensBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/postTokens201"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tokens/{name}": {
+      "delete": {
+        "summary": "Révoquer un jeton d'API",
+        "tags": [
+          "Utilisateurs"
+        ],
+        "operationId": "deleteTokensBy_name",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "nom du jeton",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/locales": {
       "get": {
         "summary": "Langues du client",
@@ -1740,7 +3663,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -1789,7 +3712,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -1799,7 +3722,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -1881,7 +3804,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -1891,7 +3814,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -1944,7 +3867,7 @@
             "description": "Sans contenu"
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -1954,7 +3877,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2005,7 +3928,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2054,7 +3977,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2064,7 +3987,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2126,7 +4049,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2196,7 +4119,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2206,7 +4129,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2269,7 +4192,7 @@
             "description": "Sans contenu"
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2279,7 +4202,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2351,7 +4274,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2400,7 +4323,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2410,7 +4333,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2472,7 +4395,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2542,7 +4465,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2552,7 +4475,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2605,7 +4528,7 @@
             "description": "Sans contenu"
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2615,7 +4538,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2666,7 +4589,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2676,7 +4599,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -2707,7 +4630,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2758,7 +4681,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2819,7 +4742,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2881,7 +4804,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2951,7 +4874,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -2961,7 +4884,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3024,7 +4947,7 @@
             "description": "Sans contenu"
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3065,7 +4988,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3114,7 +5037,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3124,7 +5047,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3186,7 +5109,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3256,7 +5179,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3266,7 +5189,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3319,7 +5242,7 @@
             "description": "Sans contenu"
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3329,7 +5252,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3401,7 +5324,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3411,7 +5334,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3452,7 +5375,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3462,7 +5385,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3504,7 +5427,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3514,7 +5437,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3567,7 +5490,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3577,7 +5500,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3675,7 +5598,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3685,7 +5608,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3724,7 +5647,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3734,7 +5657,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3776,7 +5699,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3786,7 +5709,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3856,7 +5779,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3866,7 +5789,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -3948,7 +5871,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -3958,7 +5881,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {
@@ -4020,7 +5943,7 @@
             }
           },
           "401": {
-            "description": "Jeton manquant ou invalide",
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
             "content": {
               "application/json": {
                 "schema": {
@@ -4030,7 +5953,7 @@
             }
           },
           "403": {
-            "description": "Interdit à ce jeton",
+            "description": "Interdit à ce rôle ou à ce profil",
             "content": {
               "application/json": {
                 "schema": {

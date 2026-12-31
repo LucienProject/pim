@@ -17,12 +17,38 @@ const P = {
   category: { name: 'code', description: 'code du nœud' },
   type: { name: 'code', description: 'code du type de document' },
   channel: { name: 'channel', description: 'code du canal' },
-  id: { name: 'id', description: 'numéro' }
+  id: { name: 'id', description: 'numéro' },
+  email: { name: 'email', description: 'email du membre' },
+  token: { name: 'token', description: "jeton reçu dans le lien d'invitation" },
+  name: { name: 'name', description: 'nom du jeton' }
 }
 
 export const ROUTES: Route[] = [
   { method: 'get', path: '/health', summary: 'Santé du service', tag: 'Service', public: true, responses: { 200: z.object({ status: z.literal('ok') }) } },
   { method: 'get', path: '/openapi.json', summary: 'Cette description', tag: 'Service', public: true, responses: { 200: z.record(z.string(), z.unknown()) } },
+
+  { method: 'post', path: '/auth/signup', summary: 'Créer un espace et son administrateur (ouvre la session)', tag: 'Utilisateurs', public: true, body: S.Signup, responses: { 201: S.Me, 409: S.ApiError, 422: S.ApiError, 429: S.ApiError } },
+  { method: 'post', path: '/auth/login', summary: 'Se connecter (cookie de session)', tag: 'Utilisateurs', public: true, body: S.Login, responses: { 200: S.Me, 401: S.ApiError, 403: S.ApiError, 422: S.ApiError, 429: S.ApiError } },
+  { method: 'post', path: '/auth/logout', summary: 'Se déconnecter', tag: 'Utilisateurs', public: true, responses: { 204: null } },
+  { method: 'get', path: '/auth/me', summary: 'Utilisateur (ou jeton) et espaces', tag: 'Utilisateurs', responses: { 200: S.Me } },
+  { method: 'post', path: '/auth/switch', summary: "Changer d'espace", tag: 'Utilisateurs', body: S.SwitchTenant, responses: { 200: S.Me, 403: S.ApiError } },
+  { method: 'post', path: '/auth/password', summary: 'Changer son mot de passe', tag: 'Utilisateurs', body: S.PasswordChange, responses: { 204: null, 403: S.ApiError, 422: S.ApiError } },
+  { method: 'post', path: '/auth/password-reset', summary: 'Demander un lien de réinitialisation', tag: 'Utilisateurs', public: true, body: S.PasswordReset, responses: { 202: z.object({ status: z.literal('sent') }), 422: S.ApiError, 429: S.ApiError } },
+  { method: 'post', path: '/auth/password-reset/confirm', summary: 'Choisir un nouveau mot de passe', tag: 'Utilisateurs', public: true, body: S.PasswordResetConfirm, responses: { 204: null, 422: S.ApiError } },
+  { method: 'get', path: '/auth/invitations/{token}', summary: 'Lire une invitation', tag: 'Utilisateurs', public: true, responses: { 200: S.InvitationPreview, 404: S.ApiError } },
+  { method: 'post', path: '/auth/invitations/{token}/accept', summary: 'Accepter une invitation (ouvre la session)', tag: 'Utilisateurs', public: true, body: S.AcceptInvitation, responses: { 200: S.Me, 401: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'get', path: '/users', summary: 'Membres et invitations en attente', tag: 'Utilisateurs', responses: { 200: S.Members, 403: S.ApiError } },
+  { method: 'post', path: '/users/invitations', summary: 'Inviter une personne', tag: 'Utilisateurs', body: S.InvitationCreate, responses: { 201: S.Invitation, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/users/invitations/{id}', summary: 'Annuler une invitation', tag: 'Utilisateurs', responses: { 204: null, 403: S.ApiError, 404: S.ApiError } },
+  { method: 'patch', path: '/users/{email}', summary: "Changer le rôle ou le profil d'un membre", tag: 'Utilisateurs', body: S.MemberPatch, responses: { 200: S.Member, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/users/{email}', summary: "Retirer un membre de l'espace", tag: 'Utilisateurs', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
+  { method: 'get', path: '/profiles', summary: "Profils d'accès (branches)", tag: 'Utilisateurs', responses: { 200: z.array(S.Profile), 403: S.ApiError } },
+  { method: 'post', path: '/profiles', summary: "Créer un profil d'accès", tag: 'Utilisateurs', body: S.ProfileCreate, responses: { 201: S.Profile, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'patch', path: '/profiles/{code}', summary: "Modifier un profil d'accès", tag: 'Utilisateurs', body: S.ProfilePatch, responses: { 200: S.Profile, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/profiles/{code}', summary: "Supprimer un profil d'accès inutilisé", tag: 'Utilisateurs', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
+  { method: 'get', path: '/tokens', summary: "Jetons d'API", tag: 'Utilisateurs', responses: { 200: z.array(S.ApiToken), 403: S.ApiError } },
+  { method: 'post', path: '/tokens', summary: "Créer un jeton d'API", tag: 'Utilisateurs', body: S.TokenCreate, responses: { 201: S.ApiTokenCreated, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/tokens/{name}', summary: "Révoquer un jeton d'API", tag: 'Utilisateurs', responses: { 204: null, 403: S.ApiError, 404: S.ApiError } },
 
   { method: 'get', path: '/locales', summary: 'Langues du client', tag: 'Modèle', responses: { 200: z.array(S.Locale) } },
   { method: 'post', path: '/locales', summary: 'Ajouter une langue', tag: 'Modèle', body: S.LocaleCreate, responses: { 201: S.Locale, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
@@ -75,7 +101,8 @@ const NAMED: Record<string, z.ZodType> = {
   Purge: S.Purge, DocumentType: S.DocumentType, AttributePage: S.AttributePage, Category: S.Category,
   CategoryCreate: S.CategoryCreate, CategoryPatch: S.CategoryPatch, Channel: S.Channel, Job: S.Job, ExportStart: S.ExportStart,
   Export: S.Export, Import: S.Import, ImportPatch: S.ImportPatch, ImportRun: S.ImportRun, ImportStarted: S.ImportStarted,
-  ImportTarget: S.Target, ApiError: S.ApiError
+  ImportTarget: S.Target, ApiError: S.ApiError, Me: S.Me, Signup: S.Signup, Login: S.Login, Invitation: S.Invitation,
+  InvitationPreview: S.InvitationPreview, Member: S.Member, Members: S.Members, Profile: S.Profile, ApiToken: S.ApiToken
 }
 
 /** Réponses complètes d'une route : celles déclarées, plus 400 (JSON mal formé) et 401 (jeton), communes à toutes. */
@@ -89,8 +116,9 @@ export function responsesOf(r: Route): Record<number, Response> {
 let cached: object | undefined
 
 const DESCRIPTIONS: Record<number, string> = {
-  400: 'Corps JSON mal formé', 401: 'Jeton manquant ou invalide', 403: 'Interdit à ce jeton', 404: 'Introuvable',
-  409: 'Conflit : doublon, élément utilisé, version périmée ou tâche en cours', 422: 'Données ou règle refusées'
+  400: 'Corps JSON mal formé', 401: 'Non authentifié : session, jeton ou identifiants invalides', 403: 'Interdit à ce rôle ou à ce profil',
+  404: 'Introuvable', 409: 'Conflit : doublon, élément utilisé, version périmée ou tâche en cours', 422: 'Données ou règle refusées',
+  429: 'Trop de tentatives'
 }
 
 const operationId = (r: Route) =>
@@ -144,8 +172,11 @@ export function openApiDocument(): object {
     openapi: '3.1.0',
     info: { title: 'API PIM', version: '1', description: 'API publique du PIM. Toutes les données sont désignées par leur code, jamais par un identifiant interne.' },
     servers: [{ url: '/v1' }],
-    components: { schemas, securitySchemes: { jeton: { type: 'http', scheme: 'bearer', description: 'Jeton créé par `node src/cli.ts token`' } } },
-    security: [{ jeton: [] }],
+    components: { schemas, securitySchemes: {
+      jeton: { type: 'http', scheme: 'bearer', description: "Jeton d'API, créé par un administrateur ou par `node src/cli.ts token`" },
+      session: { type: 'apiKey', in: 'cookie', name: 'pim_session', description: "Session du navigateur (POST /auth/login). Les écritures exigent l'en-tête x-pim-csrf: 1." }
+    } },
+    security: [{ jeton: [] }, { session: [] }],
     paths
   }
   return cached

@@ -240,6 +240,8 @@ function Types({ locale }: { locale: string }) {
   )
 }
 
+const ROWS = 100
+
 function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string; onDeleted: () => void }) {
   const refresh = useRefresh()
   const type = useDocumentType(code)
@@ -251,6 +253,18 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     if (type.data) { setLabel(type.data.labels[locale] ?? ''); setList(type.data.attributes.map((a) => a.code)) }
   }, [type.data, locale])
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
+  // Jusqu'à 2 000 attributs par type : la liste s'affiche par tranches, avec une recherche.
+  const [filter, setFilter] = useState('')
+  const [shown, setShown] = useState(ROWS)
+  const position = useMemo(() => new Map(list.map((c, i) => [c, i])), [list])
+  const visible = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    if (!q) return list
+    return list.filter((c) => {
+      const a = byCode.get(c)
+      return [c, ...Object.values(a?.labels ?? {})].some((x) => x.toLowerCase().includes(q))
+    })
+  }, [list, filter, byCode])
   const removed = type.data ? type.data.attributes.filter((a) => !list.includes(a.code)).map((a) => a.code) : []
   const changed = type.data && (removed.length > 0 || list.join() !== type.data.attributes.map((a) => a.code).join()
     || label !== (type.data.labels[locale] ?? ''))
@@ -296,11 +310,16 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           <Select style={{ flex: 1 }} label={`Attributs (${list.length} / 2 000)`} placeholder="Ajouter un attribut" searchable limit={100}
             data={options} value={adding} onChange={(v) => { if (v) { setList([...list, v]); setAdding(null) } }} />
         </Group>
+        {list.length > ROWS && (
+          <TextInput placeholder="Chercher dans les attributs du type" leftSection={<IconSearch size={16} />} value={filter}
+            onChange={(e) => { setFilter(e.currentTarget.value); setShown(ROWS) }} />
+        )}
         <ScrollArea.Autosize mah="50vh">
           <Table striped verticalSpacing={4}>
             <Table.Tbody>
-              {list.map((c, i) => {
+              {visible.slice(0, shown).map((c) => {
                 const a = byCode.get(c)
+                const i = position.get(c)!
                 return (
                   <Table.Tr key={c}>
                     <Table.Td w={40}><Text size="xs" c="dimmed">{i + 1}</Text></Table.Td>
@@ -320,6 +339,11 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
             </Table.Tbody>
           </Table>
         </ScrollArea.Autosize>
+        {visible.length > shown && (
+          <Group justify="center">
+            <Button variant="light" size="xs" onClick={() => setShown(shown + ROWS)}>Afficher plus ({visible.length - shown} restants)</Button>
+          </Group>
+        )}
         {removed.length > 0 && <Text size="sm" c="orange">{removed.length} attribut(s) retiré(s) : leurs valeurs seront effacées à l'enregistrement.</Text>}
         <Group justify="space-between">
           <Button color="red" variant="subtle" loading={remove.isPending}

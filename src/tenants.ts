@@ -16,13 +16,13 @@ let directory: pg.Pool | undefined
 const open = new Map<string, Promise<Tenant>>()
 
 /** Crée un client : ligne d'annuaire, base, migrations et index. Le client n'est servi qu'une fois tout créé. */
-export async function createTenant(code: string, migrationsDir?: string): Promise<Tenant> {
+export async function createTenant(code: string, migrationsDir?: string, name: string | null = null): Promise<Tenant> {
   if (!CODE.test(code)) throw new InvalidError(`code client invalide : « ${code} » (minuscules, chiffres et _)`)
   const migrations = await loadMigrations(migrationsDir) // un fichier invalide arrête tout avant de créer quoi que ce soit
   await ensureCatalog()
   const { database, index } = names(code)
   await withAdmin(PREFIX, (c) => c.query(
-    'INSERT INTO catalog.tenant (code, database, search_index) VALUES ($1, $2, $3)', [code, database, index]))
+    'INSERT INTO catalog.tenant (code, database, search_index, name) VALUES ($1, $2, $3, $4)', [code, database, index, name]))
   await withAdmin('postgres', async (c) => {
     await c.query(`CREATE DATABASE ${ident(database)}`)
     // Seul pim_app peut s'y connecter, en plus du propriétaire.
@@ -71,11 +71,31 @@ async function resolve(code: string): Promise<Tenant> {
   return { id: row.id, code, database: row.database, index: row.search_index, pool }
 }
 
-/** Requête en lecture sur l'annuaire, avec le compte de l'application. */
-export async function directoryQuery<T extends pg.QueryResultRow>(text: string, params: unknown[]): Promise<T[]> {
-  directory ??= new pg.Pool({ ...server, ...app, database: PREFIX, max: 2 })
+function directoryPool(): pg.Pool {
+  directory ??= new pg.Pool({ ...server, ...app, database: PREFIX, max: 8 })
     .on('error', (e) => console.warn(`annuaire : connexion perdue (${e.message})`))
-  return (await directory.query<T>(text, params)).rows
+  return directory
+}
+
+/** Requête sur l'annuaire, avec le compte de l'application. */
+export async function directoryQuery<T extends pg.QueryResultRow>(text: string, params: unknown[]): Promise<T[]> {
+  return (await directoryPool().query<T>(text, params)).rows
+}
+
+/** Transaction sur l'annuaire (comptes, sessions, invitations), avec le compte de l'application. */
+export async function withDirectory<T>(work: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await directoryPool().connect()
+  try {
+    await c.query('BEGIN')
+    const result = await work(c)
+    await c.query('COMMIT')
+    return result
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {})
+    throw e
+  } finally {
+    c.release()
+  }
 }
 
 /** Clients déjà ouverts par ce processus. */

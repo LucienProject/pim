@@ -70,6 +70,27 @@ export const DocumentTypePatch = z.strictObject({
     .describe('liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan')
 })
 
+// ---- Utilisateurs ----
+const role = z.enum(['admin', 'editor', 'reader'])
+const password = z.string().min(10).max(200).describe('10 caractères au moins')
+export const Signup = z.strictObject({
+  company: z.string().min(1).max(100).describe('nom de la société : le code de l’espace en est tiré'),
+  name: z.string().min(1).max(100), email: z.string().max(254), password
+})
+export const Login = z.strictObject({ email: z.string().max(254), password: z.string().max(200), tenant: z.string().optional() })
+export const SwitchTenant = z.strictObject({ tenant: z.string() })
+export const PasswordChange = z.strictObject({ current: z.string().max(200), password })
+export const PasswordReset = z.strictObject({ email: z.string().max(254) })
+export const PasswordResetConfirm = z.strictObject({ token: z.string(), password })
+export const AcceptInvitation = z.strictObject({ name: z.string().max(100).optional().describe('pour un nouveau compte'), password })
+export const InvitationCreate = z.strictObject({ email: z.string().max(254), role, profile: z.string().nullable().optional() })
+export const MemberPatch = z.strictObject({ role: role.optional(), profile: z.string().nullable().optional() })
+export const ProfileCreate = z.strictObject({
+  code: z.string(), allCategories: z.boolean().optional(), categories: z.array(z.string()).optional().describe('branches, sous-nœuds compris')
+})
+export const ProfilePatch = z.strictObject({ allCategories: z.boolean().optional(), categories: z.array(z.string()).optional() })
+export const TokenCreate = z.strictObject({ name: z.string().min(1).max(100), profile: z.string().nullable().optional() })
+
 export const Page = z.strictObject({
   after: z.string().regex(/^\d+$/).optional(),
   limit: z.coerce.number().int().min(1).max(2000).optional()
@@ -144,4 +165,20 @@ export const Import = z.object({
   createdAt: date, startedAt: date.nullable(), finishedAt: date.nullable(), errors: z.array(RowError).optional().describe('50 premières erreurs')
 })
 export const ImportStarted = Job.extend({ dryRun: z.boolean() })
+export const Me = z.object({
+  user: z.object({ email: z.string(), name: z.string() }).nullable().describe('null pour un jeton d’API'),
+  tenant: z.object({ code: z.string(), name: z.string().nullable() }),
+  role, profile: z.string().nullable(),
+  tenants: z.array(z.object({ code: z.string(), name: z.string().nullable(), role }))
+})
+export const InvitationPreview = z.object({ tenant: z.string(), email: z.string(), role, accountExists: z.boolean() })
+export const Invitation = z.object({
+  id: z.number().int(), email: z.string(), role, profile: z.string().nullable(), expiresAt: date,
+  link: z.string().optional().describe('lien à transmettre, rendu à la création seulement')
+})
+export const Member = z.object({ email: z.string(), name: z.string(), role, profile: z.string().nullable(), since: date })
+export const Members = z.object({ members: z.array(Member), invitations: z.array(Invitation) })
+export const Profile = z.object({ code: z.string(), allCategories: z.boolean(), categories: z.array(z.string()) })
+export const ApiToken = z.object({ name: z.string(), profile: z.string().nullable(), createdAt: date, revokedAt: date.nullable() })
+export const ApiTokenCreated = z.object({ name: z.string(), token: z.string().describe('affiché une seule fois') })
 export const ApiError = z.object({ error: z.object({ status: z.number().int(), message: z.string() }) })

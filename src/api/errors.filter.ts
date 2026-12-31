@@ -1,8 +1,8 @@
 import { Catch, HttpException, Logger, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common'
 import type { FastifyReply } from 'fastify'
-import { ConflictError, ForbiddenError, InvalidError, NotFoundError } from '../errors.ts'
+import { ConflictError, ForbiddenError, InvalidError, NotFoundError, TooManyRequestsError, UnauthorizedError } from '../errors.ts'
 
-const DOMAIN = [NotFoundError, InvalidError, ForbiddenError, ConflictError]
+const DOMAIN = [NotFoundError, InvalidError, ForbiddenError, ConflictError, UnauthorizedError, TooManyRequestsError]
 // Codes PostgreSQL : les règles posées en base remontent avec un statut parlant.
 const POSTGRES: Record<string, [number, string?]> = {
   '23514': [422], // check_violation : plafonds, feuilles, boucles

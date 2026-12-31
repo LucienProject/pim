@@ -9,6 +9,7 @@ import { api, unwrap, type Category } from '../api/client'
 import { categoryLabel, useCategories, useDocumentType, useDocumentTypes, useLocales } from '../api/model'
 import { AttributeEditor, toPatch, type Edits } from '../components/AttributeEditor'
 import { CategorySelect } from '../components/CategorySelect'
+import { useMe } from '../session'
 
 /** Liste à plat -> arbre, enfants triés par position puis code. */
 function toTree(list: Category[]): TreeNodeData[] {
@@ -21,6 +22,7 @@ function toTree(list: Category[]): TreeNodeData[] {
 }
 
 export function Categories() {
+  const admin = useMe().role === 'admin'
   const { data: categories = [], error } = useCategories()
   const tree = useTree()
   const data = useMemo(() => toTree(categories), [categories])
@@ -33,7 +35,7 @@ export function Categories() {
     <Stack>
       <Group justify="space-between">
         <Title order={2}>Arborescence interne</Title>
-        <Button onClick={add.open}>Nouveau nœud</Button>
+        {admin && <Button onClick={add.open}>Nouveau nœud</Button>}
       </Group>
       <Grid>
         <Grid.Col span={{ base: 12, md: 5 }}>
@@ -60,6 +62,7 @@ export function Categories() {
 }
 
 function NodePanel({ code, onDeleted }: { code: string; onDeleted: () => void }) {
+  const admin = useMe().role === 'admin'
   const queries = useQueryClient()
   const node = useQuery({ queryKey: ['category', code], queryFn: () => unwrap(api.GET('/categories/{code}', { params: { path: { code } } })) })
   const { data: types = [] } = useDocumentTypes()
@@ -114,11 +117,11 @@ function NodePanel({ code, onDeleted }: { code: string; onDeleted: () => void })
               data={types.filter((t) => t.kind === 'category').map((t) => t.code)} />
             <Switch label="Actif" checked={form.active} onChange={(e) => setForm({ ...form, active: e.currentTarget.checked })} mb={8} />
           </Group>
-          <Group justify="space-between" mt="xs">
+          {admin && <Group justify="space-between" mt="xs">
             <Button color="red" variant="subtle" loading={remove.isPending}
               onClick={() => confirm(`Supprimer le nœud « ${code} » ? Il doit être vide (ni enfant, ni produit).`) && remove.mutate()}>Supprimer</Button>
             <Button loading={save.isPending} onClick={() => save.mutate()}>Enregistrer</Button>
-          </Group>
+          </Group>}
         </Stack>
       </Card>
       {type.data && (

@@ -38,6 +38,316 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Créer un espace et son administrateur (ouvre la session) */
+        post: operations["postAuthSignup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Se connecter (cookie de session) */
+        post: operations["postAuthLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Se déconnecter */
+        post: operations["postAuthLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Utilisateur (ou jeton) et espaces */
+        get: operations["getAuthMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Changer d'espace */
+        post: operations["postAuthSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Changer son mot de passe */
+        post: operations["postAuthPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Demander un lien de réinitialisation */
+        post: operations["postAuthPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choisir un nouveau mot de passe */
+        post: operations["postAuthPasswordResetConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/invitations/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lire une invitation */
+        get: operations["getAuthInvitationsBy_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/invitations/{token}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accepter une invitation (ouvre la session) */
+        post: operations["postAuthInvitationsBy_tokenAccept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Membres et invitations en attente */
+        get: operations["getUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inviter une personne */
+        post: operations["postUsersInvitations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/invitations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Annuler une invitation */
+        delete: operations["deleteUsersInvitationsBy_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Retirer un membre de l'espace */
+        delete: operations["deleteUsersBy_email"];
+        options?: never;
+        head?: never;
+        /** Changer le rôle ou le profil d'un membre */
+        patch: operations["patchUsersBy_email"];
+        trace?: never;
+    };
+    "/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Profils d'accès (branches) */
+        get: operations["getProfiles"];
+        put?: never;
+        /** Créer un profil d'accès */
+        post: operations["postProfiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Supprimer un profil d'accès inutilisé */
+        delete: operations["deleteProfilesBy_code"];
+        options?: never;
+        head?: never;
+        /** Modifier un profil d'accès */
+        patch: operations["patchProfilesBy_code"];
+        trace?: never;
+    };
+    "/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jetons d'API */
+        get: operations["getTokens"];
+        put?: never;
+        /** Créer un jeton d'API */
+        post: operations["postTokens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tokens/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Révoquer un jeton d'API */
+        delete: operations["deleteTokensBy_name"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/locales": {
         parameters: {
             query?: never;
@@ -788,12 +1098,146 @@ export interface components {
                 message: string;
             };
         };
+        Me: {
+            /** @description null pour un jeton d’API */
+            user: {
+                email: string;
+                name: string;
+            } | null;
+            tenant: {
+                code: string;
+                name: string | null;
+            };
+            /** @enum {string} */
+            role: "admin" | "editor" | "reader";
+            profile: string | null;
+            tenants: {
+                code: string;
+                name: string | null;
+                /** @enum {string} */
+                role: "admin" | "editor" | "reader";
+            }[];
+        };
+        Signup: {
+            /** @description nom de la société : le code de l’espace en est tiré */
+            company: string;
+            name: string;
+            email: string;
+            /** @description 10 caractères au moins */
+            password: string;
+        };
+        Login: {
+            email: string;
+            password: string;
+            tenant?: string;
+        };
+        Invitation: {
+            id: number;
+            email: string;
+            /** @enum {string} */
+            role: "admin" | "editor" | "reader";
+            profile: string | null;
+            /** @description date ISO 8601 */
+            expiresAt: string;
+            /** @description lien à transmettre, rendu à la création seulement */
+            link?: string;
+        };
+        InvitationPreview: {
+            tenant: string;
+            email: string;
+            /** @enum {string} */
+            role: "admin" | "editor" | "reader";
+            accountExists: boolean;
+        };
+        Member: {
+            email: string;
+            name: string;
+            /** @enum {string} */
+            role: "admin" | "editor" | "reader";
+            profile: string | null;
+            /** @description date ISO 8601 */
+            since: string;
+        };
+        Members: {
+            members: components["schemas"]["Member"][];
+            invitations: components["schemas"]["Invitation"][];
+        };
+        Profile: {
+            code: string;
+            allCategories: boolean;
+            categories: string[];
+        };
+        ApiToken: {
+            name: string;
+            profile: string | null;
+            /** @description date ISO 8601 */
+            createdAt: string;
+            revokedAt: string | null;
+        };
         getHealth200: {
             /** @constant */
             status: "ok";
         };
         getOpenapiJson200: {
             [key: string]: unknown;
+        };
+        postAuthSwitchBody: {
+            tenant: string;
+        };
+        postAuthPasswordBody: {
+            current: string;
+            /** @description 10 caractères au moins */
+            password: string;
+        };
+        postAuthPasswordResetBody: {
+            email: string;
+        };
+        postAuthPasswordReset202: {
+            /** @constant */
+            status: "sent";
+        };
+        postAuthPasswordResetConfirmBody: {
+            token: string;
+            /** @description 10 caractères au moins */
+            password: string;
+        };
+        postAuthInvitationsBy_tokenAcceptBody: {
+            /** @description pour un nouveau compte */
+            name?: string;
+            /** @description 10 caractères au moins */
+            password: string;
+        };
+        postUsersInvitationsBody: {
+            email: string;
+            /** @enum {string} */
+            role: "admin" | "editor" | "reader";
+            profile?: string | null;
+        };
+        patchUsersBy_emailBody: {
+            /** @enum {string} */
+            role?: "admin" | "editor" | "reader";
+            profile?: string | null;
+        };
+        getProfiles200: components["schemas"]["Profile"][];
+        postProfilesBody: {
+            code: string;
+            allCategories?: boolean;
+            /** @description branches, sous-nœuds compris */
+            categories?: string[];
+        };
+        patchProfilesBy_codeBody: {
+            allCategories?: boolean;
+            categories?: string[];
+        };
+        getTokens200: components["schemas"]["ApiToken"][];
+        postTokensBody: {
+            name: string;
+            profile?: string | null;
+        };
+        postTokens201: {
+            name: string;
+            /** @description affiché une seule fois */
+            token: string;
         };
         getLocales200: components["schemas"]["Locale"][];
         getDocumentTypes200: components["schemas"]["DocumentTypeSummary"][];
@@ -851,6 +1295,1161 @@ export interface operations {
             };
         };
     };
+    postAuthSignup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Signup"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Trop de tentatives */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Login"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Trop de tentatives */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getAuthMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postAuthSwitchBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postAuthPasswordBody"];
+            };
+        };
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postAuthPasswordResetBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["postAuthPasswordReset202"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Trop de tentatives */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthPasswordResetConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postAuthPasswordResetConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getAuthInvitationsBy_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description jeton reçu dans le lien d'invitation */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationPreview"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAuthInvitationsBy_tokenAccept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description jeton reçu dans le lien d'invitation */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postAuthInvitationsBy_tokenAcceptBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Members"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postUsersInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postUsersInvitationsBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteUsersInvitationsBy_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description numéro */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteUsersBy_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description email du membre */
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchUsersBy_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description email du membre */
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["patchUsersBy_emailBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["getProfiles200"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postProfilesBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteProfilesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchProfilesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["patchProfilesBy_codeBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["getTokens200"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postTokensBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["postTokens201"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteTokensBy_name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description nom du jeton */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     getLocales: {
         parameters: {
             query?: never;
@@ -869,7 +2468,7 @@ export interface operations {
                     "application/json": components["schemas"]["getLocales200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -911,7 +2510,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -920,7 +2519,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -968,7 +2567,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -977,7 +2576,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1040,7 +2639,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1049,7 +2648,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1096,7 +2695,7 @@ export interface operations {
                     "application/json": components["schemas"]["getDocumentTypes200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1138,7 +2737,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1147,7 +2746,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1197,7 +2796,7 @@ export interface operations {
                     "application/json": components["schemas"]["DocumentType"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1236,7 +2835,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1245,7 +2844,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1308,7 +2907,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1317,7 +2916,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1376,7 +2975,7 @@ export interface operations {
                     "application/json": components["schemas"]["AttributePage"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1418,7 +3017,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1427,7 +3026,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1477,7 +3076,7 @@ export interface operations {
                     "application/json": components["schemas"]["AttributeDetail"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1516,7 +3115,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1525,7 +3124,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1588,7 +3187,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1597,7 +3196,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1644,7 +3243,7 @@ export interface operations {
                     "application/json": components["schemas"]["getPurges200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1653,7 +3252,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1682,7 +3281,7 @@ export interface operations {
                     "application/json": components["schemas"]["getChannels200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1724,7 +3323,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1775,7 +3374,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1825,7 +3424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Product"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1864,7 +3463,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1918,7 +3517,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1927,7 +3526,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1983,7 +3582,7 @@ export interface operations {
                     "application/json": components["schemas"]["getCategories200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2025,7 +3624,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2034,7 +3633,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2084,7 +3683,7 @@ export interface operations {
                     "application/json": components["schemas"]["Category"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2123,7 +3722,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2132,7 +3731,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2186,7 +3785,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2195,7 +3794,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2258,7 +3857,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2267,7 +3866,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2305,7 +3904,7 @@ export interface operations {
                     "application/json": components["schemas"]["getExports200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2314,7 +3913,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2346,7 +3945,7 @@ export interface operations {
                     "application/json": components["schemas"]["Export"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2355,7 +3954,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2396,7 +3995,7 @@ export interface operations {
                     "application/zip": string;
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2405,7 +4004,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2452,7 +4051,7 @@ export interface operations {
                     "application/json": components["schemas"]["getImports200"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2461,7 +4060,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2499,7 +4098,7 @@ export interface operations {
                     "application/json": components["schemas"]["Import"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2508,7 +4107,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2549,7 +4148,7 @@ export interface operations {
                     "application/json": components["schemas"]["Import"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2558,7 +4157,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2612,7 +4211,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2621,7 +4220,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2684,7 +4283,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2693,7 +4292,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2743,7 +4342,7 @@ export interface operations {
                     "text/csv": string;
                 };
             };
-            /** @description Jeton manquant ou invalide */
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2752,7 +4351,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Interdit à ce jeton */
+            /** @description Interdit à ce rôle ou à ce profil */
             403: {
                 headers: {
                     [name: string]: unknown;

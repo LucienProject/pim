@@ -28,7 +28,81 @@ CREATE TABLE IF NOT EXISTS catalog.api_token (
   revoked_at  timestamptz
 );
 
--- Rôle de l'application, commun à tout le serveur. Il ne possède rien et ne fait que lire l'annuaire.
+-- Nom affiché du client (le code, lui, sert aux noms techniques).
+ALTER TABLE catalog.tenant ADD COLUMN IF NOT EXISTS name text;
+
+-- Comptes utilisateurs. Un compte peut appartenir à plusieurs clients (intégrateur, agence) : ses droits
+-- sont portés par chaque rattachement (membership). L'email est unique sans tenir compte de la casse.
+CREATE TABLE IF NOT EXISTS catalog.user_account (
+  id                  int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email               text NOT NULL,
+  name                text NOT NULL,
+  password_hash       text NOT NULL,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  password_changed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS user_account_email ON catalog.user_account (lower(email));
+
+-- Rôle dans un client : admin (tout, dont modèle et utilisateurs), editor (fiches), reader (lecture).
+-- profile : profil d'accès du client qui limite l'éditeur ou le lecteur à des branches ; un admin voit tout.
+CREATE TABLE IF NOT EXISTS catalog.membership (
+  user_id     int NOT NULL REFERENCES catalog.user_account ON DELETE CASCADE,
+  tenant_code text NOT NULL REFERENCES catalog.tenant (code) ON DELETE CASCADE,
+  role        text NOT NULL CHECK (role IN ('admin', 'editor', 'reader')),
+  profile     text CHECK (role <> 'admin' OR profile IS NULL),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, tenant_code)
+);
+CREATE INDEX IF NOT EXISTS membership_tenant ON catalog.membership (tenant_code);
+
+-- Sessions du navigateur (cookie HttpOnly). Seule l'empreinte du jeton est gardée. Une session ouvre un
+-- client : elle tombe d'elle-même si le rattachement disparaît.
+CREATE TABLE IF NOT EXISTS catalog.session (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  token_hash   text NOT NULL UNIQUE,
+  user_id      int NOT NULL REFERENCES catalog.user_account ON DELETE CASCADE,
+  tenant_code  text NOT NULL REFERENCES catalog.tenant (code) ON DELETE CASCADE,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_by_user ON catalog.session (user_id);
+
+CREATE TABLE IF NOT EXISTS catalog.invitation (
+  id          int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  tenant_code text NOT NULL REFERENCES catalog.tenant (code) ON DELETE CASCADE,
+  email       text NOT NULL,
+  role        text NOT NULL CHECK (role IN ('admin', 'editor', 'reader')),
+  profile     text CHECK (role <> 'admin' OR profile IS NULL),
+  token_hash  text NOT NULL UNIQUE,
+  invited_by  int REFERENCES catalog.user_account ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz NOT NULL,
+  accepted_at timestamptz,
+  revoked_at  timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS catalog.password_reset (
+  token_hash text PRIMARY KEY,
+  user_id    int NOT NULL REFERENCES catalog.user_account ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz
+);
+
+-- Emails à envoyer (invitations, réinitialisations). Prototype : rien ne les envoie, ils sont journalisés
+-- et lisibles par `node src/cli.ts mails`.
+CREATE TABLE IF NOT EXISTS catalog.mail_outbox (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  recipient  text NOT NULL,
+  subject    text NOT NULL,
+  body       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at    timestamptz
+);
+
+-- Rôle de l'application, commun à tout le serveur. Il ne possède rien : il lit l'annuaire, et gère
+-- comptes, sessions, invitations et jetons. Créer un client (base, index) reste au rôle d'administration.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pim_app') THEN
     CREATE ROLE pim_app LOGIN PASSWORD 'pim_app';
@@ -36,3 +110,7 @@ DO $$ BEGIN
 END $$;
 GRANT USAGE ON SCHEMA catalog TO pim_app;
 GRANT SELECT ON catalog.tenant, catalog.api_token TO pim_app;
+GRANT INSERT, UPDATE ON catalog.api_token TO pim_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON catalog.user_account, catalog.membership, catalog.session, catalog.invitation,
+  catalog.password_reset, catalog.mail_outbox TO pim_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA catalog TO pim_app;

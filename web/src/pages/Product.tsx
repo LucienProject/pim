@@ -5,11 +5,13 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, ApiError, unwrap } from '../api/client'
 import { useDocumentType, useLocales } from '../api/model'
+import { useMe } from '../session'
 import { AttributeEditor, toPatch, type Edits } from '../components/AttributeEditor'
 import { CategorySelect } from '../components/CategorySelect'
 
 /** Fiche produit : valeurs dans une langue à la fois, nœud interne, enregistrement avec contrôle de version. */
 export function ProductPage() {
+  const me = useMe()
   const code = decodeURIComponent(useParams().code!)
   const queries = useQueryClient()
   const product = useQuery({ queryKey: ['product', code], queryFn: () => unwrap(api.GET('/products/{code}', { params: { path: { code } } })) })
@@ -40,6 +42,7 @@ export function ProductPage() {
   if (product.error) return <Alert color="red">{product.error.message}</Alert>
   if (!product.data || !type.data || !locale) return <Loader />
   const p = product.data
+  const readOnly = me.role === 'reader'
   return (
     <Stack>
       <Group justify="space-between" align="flex-start">
@@ -51,10 +54,12 @@ export function ProductPage() {
             <Text size="sm" c="dimmed">version {p.version} · modifié le {new Date(p.updatedAt).toLocaleString('fr-FR')}</Text>
           </Group>
         </div>
-        <Group>
-          <Button variant="default" disabled={!dirty} onClick={() => { setEdits({}); setCategory(undefined) }}>Annuler</Button>
-          <Button disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Enregistrer</Button>
-        </Group>
+        {readOnly ? <Badge color="gray" variant="light" size="lg">Lecture seule</Badge> : (
+          <Group>
+            <Button variant="default" disabled={!dirty} onClick={() => { setEdits({}); setCategory(undefined) }}>Annuler</Button>
+            <Button disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>Enregistrer</Button>
+          </Group>
+        )}
       </Group>
       <Card withBorder>
         <Group grow align="flex-end">

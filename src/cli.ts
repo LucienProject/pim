@@ -2,6 +2,9 @@ import { parseArgs } from 'node:util'
 import { exportChannel } from './exporter.ts'
 import { drainOutbox, reindex } from './indexer.ts'
 import { runPurges } from './purge.ts'
+import { recentMails } from './mail.ts'
+import { createAdmin } from './users.ts'
+import { randomBytes } from 'node:crypto'
 import { ensureCatalog, migrateAll, migrateTenant, migrationStatus } from './migrations.ts'
 import { seed } from './seed.ts'
 import { closeTenants, createTenant, dropTenant, openTenant } from './tenants.ts'
@@ -32,9 +35,9 @@ const { values: a, positionals: [command] } = parseArgs({
     locales: { type: 'string', default: '2' }, extremes: { type: 'string', default: '10' },
     channel: { type: 'string', default: 'web' }, out: { type: 'string', default: 'exports/web.zip' },
     format: { type: 'string', default: 'jsonl' }, lang: { type: 'string' }, attributes: { type: 'string' },
-    name: { type: 'string', default: 'cli' }, profile: { type: 'string' },
+    name: { type: 'string', default: 'cli' }, profile: { type: 'string' }, email: { type: 'string' },
     file: { type: 'string' }, kind: { type: 'string', default: 'products' }, type: { type: 'string' },
-    empty: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }
+    empty: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, reset: { type: 'boolean', default: false }
   }
 })
 
@@ -95,6 +98,17 @@ try {
     }
     case 'index': console.log(`${await reindex(await tenant())} produits indexés`); break
     case 'drain': console.log(`${await drainOutbox(await tenant())} modifications traitées`); break
+    case 'admin': {
+      // Premier administrateur d'un client créé par `create` ou `seed`. Mot de passe tiré au hasard, affiché une fois.
+      if (!a.email) throw new Error('--email requis')
+      const password = randomBytes(12).toString('base64url')
+      await createAdmin(code, a.email, a.name === 'cli' ? a.email : a.name, password, a.reset)
+      console.log(`administrateur ${a.email} de « ${code} » ; mot de passe${a.reset ? '' : ' (si le compte est nouveau)'} :\n${password}`)
+      break
+    }
+    case 'mails':
+      for (const m of (await recentMails()).reverse()) console.log(`${m.created_at.toISOString()}  ${m.recipient} — ${m.subject}\n${m.body}\n`)
+      break
     case 'purge': console.log(`${await runPurges(await tenant())} produit(s) modifié(s) par les effacements en attente`); break
     case 'export': {
       if (a.format !== 'jsonl' && a.format !== 'csv') throw new Error('--format : jsonl ou csv')

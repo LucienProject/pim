@@ -104,15 +104,19 @@ curl -H "Authorization: Bearer pim_…" localhost:3000/v1/products/SKU-00000005
 | `POST /v1/channels/:code/exports` | Lance un export de canal (202), sans attendre |
 | `GET /v1/exports`, `GET /v1/exports/:id`, `GET /v1/exports/:id/file` | Exports récents, suivi, puis archive ZIP |
 
+- **Authentification** : un utilisateur du navigateur par cookie de session, une intégration par jeton
+  d'API (`Authorization: Bearer pim_…`). Voir « Utilisateurs » plus bas.
 - **Jetons** : chaque jeton ouvre un client, avec ou sans profil d'accès ; seule son empreinte SHA-256
-  est gardée dans l'annuaire (`catalog.api_token`). `revoke --name …` le révoque.
-- **Droits** : un produit hors des branches du jeton répond 404, pour ne pas révéler qu'il existe ;
-  déplacer un produit vers une branche interdite répond 403. Arborescence (écriture), modèle et exports
-  de canal sont réservés aux jetons à accès complet.
+  est gardée dans l'annuaire (`catalog.api_token`). Sans profil, un jeton a le rôle admin ; avec un
+  profil, le rôle éditeur. Un administrateur les crée et les révoque dans l'interface, ou `token` et
+  `revoke --name …` en ligne de commande.
+- **Droits** : un produit hors des branches du profil répond 404, pour ne pas révéler qu'il existe ;
+  déplacer un produit vers une branche interdite répond 403. Arborescence (écriture), modèle, imports,
+  exports et utilisateurs sont réservés au rôle admin ; un lecteur ne peut rien écrire.
 - **Écritures concurrentes** : `PATCH` accepte la `version` lue ; si le produit a changé depuis, 409.
 - **Erreurs** : toujours `{ "error": { "status", "message" } }`. 422 pour une valeur ou une règle refusée
   (y compris celles vérifiées en base : feuilles, plafonds, boucles), 409 pour un doublon ou un élément
-  encore utilisé, 404 introuvable, 403 interdit, 401 sans jeton valide.
+  encore utilisé, 404 introuvable, 403 interdit, 401 non authentifié, 429 trop de tentatives.
 - **Exports** : exécutés en tâche de fond dans le processus de l'API, fichiers dans `exports/<client>/`.
 - **Indexation** ([src/indexer.ts](src/indexer.ts)) : toute écriture réussie relance, après la réponse,
   l'indexation des entrées de l'outbox du client. Les appels rapprochés se regroupent (une passe en cours
@@ -142,10 +146,52 @@ Sans cache du modèle, ces appels prenaient 7 à 9 ms (relecture des 10 000 attr
   ([src/api/openapi.ts](src/api/openapi.ts)). Les tests vérifient que chaque route du serveur y figure (et
   inversement), et que chaque réponse reçue respecte le schéma annoncé pour son statut.
 
+## Utilisateurs
+
+Comptes, sessions et invitations vivent dans l'annuaire ([db/catalog.sql](db/catalog.sql)) ; le code est
+dans [src/users.ts](src/users.ts). Un compte peut appartenir à plusieurs espaces (clients), avec un rôle
+dans chacun.
+
+| Rôle | Droits |
+|---|---|
+| Admin | Tout : fiches, arborescence, modèle, imports, exports, membres, profils d'accès, jetons d'API |
+| Éditeur | Lit et modifie les fiches produit, éventuellement limité à des branches par un profil d'accès |
+| Lecteur | Consulte seulement, éventuellement limité à des branches ; gère son propre mot de passe |
+
+- **Inscription libre** (`POST /v1/auth/signup`) : crée l'espace (base, migrations, index) et son premier
+  administrateur, puis ouvre la session. Le code technique de l'espace est tiré du nom de la société
+  (`Maison Dupont & Fils` → `maison_dupont_fils`, puis `_2`…). Un email déjà inscrit est refusé : il faut
+  se connecter, puis être invité.
+- **Invitations** : un admin invite par email, avec un rôle et un profil. Le lien (7 jours, usage unique)
+  part par email et lui est aussi rendu pour qu'il le transmette. Sans compte, la personne choisit son nom
+  et son mot de passe ; avec un compte, son mot de passe le prouve, et l'espace s'ajoute à ses espaces.
+- **Sessions** : jeton aléatoire dans un cookie `HttpOnly`, `SameSite=Lax` (`Secure` dès que
+  `PIM_APP_URL` est en HTTPS) ; seule son empreinte est gardée. 14 jours, prolongés à l'usage. Une
+  session ouvre un espace : elle tombe d'elle-même si le membre est retiré, et un changement de rôle ou de
+  profil s'applique tout de suite. Changer d'espace remplace la session.
+- **CSRF** : une écriture faite avec le cookie doit porter l'en-tête `x-pim-csrf: 1`, qu'un autre site ne
+  peut pas poser (l'interface l'ajoute à chaque appel).
+- **Mots de passe** : scrypt (N = 2¹⁵), sel aléatoire, 10 caractères au moins. Un email inconnu et un
+  mot de passe faux donnent la même réponse, dans le même temps. Changer son mot de passe ferme ses
+  autres sessions ; la réinitialisation par lien (1 heure, usage unique) les ferme toutes.
+- **Limites de débit** : 10 échecs de connexion par email en 15 minutes, 5 inscriptions et 5 demandes de
+  réinitialisation par adresse IP et par heure (429).
+- **Garde-fous** : un espace garde toujours au moins un administrateur ; un admin n'a pas de profil ;
+  un profil porté par un membre, une invitation ou un jeton ne se supprime pas.
+- **Historique** : les modifications d'un utilisateur portent son email comme auteur.
+- **Emails** : écrits dans `catalog.mail_outbox` et journalisés hors production ; rien ne les envoie
+  encore. `node src/cli.ts mails` affiche les derniers.
+
+```bash
+node src/cli.ts admin --tenant demo --email moi@exemple.fr --name Moi   # administrateur d'un espace existant
+node src/cli.ts admin --tenant demo --email moi@exemple.fr --reset      # nouveau mot de passe, affiché une fois
+node src/cli.ts mails                                                   # derniers emails (invitations, réinitialisations)
+```
+
 ## Édition du modèle de données
 
 Langues, attributs et types de document se créent, se modifient et se suppriment par l'API
-([src/datamodel.ts](src/datamodel.ts)), réservée aux jetons à accès complet, et par l'écran « Modèle ».
+([src/datamodel.ts](src/datamodel.ts)), réservée au rôle admin, et par l'écran « Modèle ».
 
 - **Libellés traduits** sur les attributs et les types, par code de langue (`{ "fr_FR": "Couleur" }`).
   Une langue inconnue est refusée ; un libellé vide est retiré.
@@ -228,24 +274,31 @@ publique, par un client typé généré depuis la description OpenAPI.
 ```bash
 npm run api          # API sur le port 3000
 npm run web          # interface sur http://localhost:5173 (relaie /v1 vers l'API)
+                     # puis « Créer un espace », ou un compte sur un espace existant : node src/cli.ts admin --tenant demo --email …
 npm run openapi      # après un changement de l'API : régénère web/openapi.json et web/src/api/schema.d.ts
 npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et client « web » dédiés)
 ```
 
 | Écran | Contenu |
 |---|---|
-| Connexion | Jeton d'API, vérifié puis gardé dans le navigateur |
+| Connexion | Email et mot de passe ; inscription d'un nouvel espace ; mot de passe oublié ; acceptation d'une invitation |
+| En-tête | Espace courant (et changement d'espace), compte, changement de mot de passe, déconnexion |
 | Produits | Recherche par branche, type et conditions sur des attributs filtrables ; pages de 100 ; ouverture par code |
 | Fiche produit | Valeurs dans une langue à la fois ; attributs renseignés d'abord, les 2 000 par recherche ou par pages ; nœud interne ; enregistrement avec contrôle de version |
 | Arborescence | Arbre, fiche du nœud (libellé, parent, position, type, actif, attributs), création, suppression, lien vers ses produits |
 | Imports | Dépôt CSV/XLSX, correspondance colonne par colonne avec exemples, options, vérification puis import, compteurs et erreurs, rapport complet |
 | Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
+| Utilisateurs | Membres (rôle, profil, retrait), invitations (lien à copier, annulation), profils d'accès (branches), jetons d'API (créés une fois, révoqués) |
 | Modèle | Attributs (recherche, création, libellés par langue, filtrable, suppression), types (libellé, attributs ajoutés, retirés et ordonnés), langues (repli, ajout, suppression), effacements en cours |
 
 Les libellés des attributs et des types remplacent leurs codes dans la fiche, les filtres et l'import.
 
-Sept parcours Playwright couvrent ces écrans (connexion, recherche et modification d'une fiche, conflit
-de version, arborescence, import complet, export, modèle). Un test vérifie aussi que `web/openapi.json` correspond
+Le menu suit le rôle : un éditeur ou un lecteur ne voit que les produits et l'arborescence, et la fiche
+d'un lecteur est en lecture seule.
+
+Neuf parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
+fiche, conflit de version, arborescence, import complet, export, modèle, inscription, invitation d'un
+lecteur). Un test vérifie aussi que `web/openapi.json` correspond
 à l'API : modifier l'API sans régénérer les types du front fait échouer `npm test`.
 
 ## Démarrer
@@ -255,13 +308,14 @@ Il faut Docker et Node 24 ou plus. Node exécute TypeScript directement, sans co
 ```bash
 npm install
 npm run up                                          # PostgreSQL (54329) et Elasticsearch (59200)
-npm test                                            # compile l'API puis lance tous les tests (préfixes pimtest, pimmig, pimcat, pimapi)
+npm test                                            # compile l'API puis lance tous les tests (un préfixe de base par fichier)
 node src/cli.ts seed --products 10000 --locales 2   # supprime, recrée et remplit le client « demo »
 node src/cli.ts index
 node src/cli.ts export --out exports/web.zip
 node src/bench.ts                                   # temps de réponse unitaires
 node src/cli.ts create --tenant acme                # client vide : base pim_t_acme, index pim_acme_products
 node src/cli.ts drop --tenant acme                  # supprime sa base, son index et son entrée d'annuaire
+node src/cli.ts admin --tenant demo --email moi@exemple.fr   # un compte administrateur pour se connecter à l'interface
 ```
 
 Toutes les commandes acceptent `--tenant <code>` (par défaut `demo`).
@@ -303,19 +357,22 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   trouvés par un filtre (`changedDuringExport`), pas ceux qui viennent d'en sortir.
 - Un export interrompu repart de zéro.
 - L'annuaire lui-même (`db/catalog.sql`) n'est pas versionné : il se met à jour par instructions
-  idempotentes, ce qui suffit tant qu'il reste une seule table.
+  idempotentes, rejouées au démarrage de l'API. Avec les comptes et les sessions, il faudra bientôt des
+  migrations comme celles des bases clients.
 - Changer une langue de repli change les valeurs exportées sans changer la version des produits :
   l'export suivant doit être complet, et l'index doit être reconstruit (`index`).
-- Il n'y a pas encore d'utilisateurs : l'appelant choisit le profil d'accès.
+- Utilisateurs : aucun email n'est réellement envoyé ; l'adresse email n'est pas vérifiée à
+  l'inscription ; les limites de débit sont gardées en mémoire, par processus ; l'API a besoin du compte
+  d'administration PostgreSQL pour créer l'espace d'une inscription (en production, un service de
+  création à part). Pas encore de SSO ni de double authentification.
 - Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
   PIM) attendent la gestion des médias.
 - Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
 - Les effacements de valeurs tournent aussi dans le processus de l'API (ils reprennent au redémarrage).
-- L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé aux jetons à
-  accès complet, et tourne lui aussi dans le processus de l'API.
+- L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin, et tourne lui aussi dans le processus de l'API.
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
-  libellé), le jeton est gardé dans le stockage local du navigateur, et l'application n'est pas encore
-  servie par l'API en production (seulement en développement, par le relais de Vite).
+  libellé), et l'application n'est pas encore servie par l'API en production (seulement en
+  développement, par le relais de Vite).
 - La recherche plein texte et l'Excel à plat ne sont pas faits.
 - Les données sont synthétiques : 100 attributs remplis par produit, dont 20 traduits.
 

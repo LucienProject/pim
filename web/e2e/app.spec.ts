@@ -4,13 +4,15 @@ import { fileURLToPath } from 'node:url'
 
 const state = fileURLToPath(new URL('./.state', import.meta.url))
 const token = () => readFileSync(`${state}/token`, 'utf8')
+const password = () => readFileSync(`${state}/password`, 'utf8')
 const shot = (page: Page, name: string) => { mkdirSync(`${state}/shots`, { recursive: true }); return page.screenshot({ path: `${state}/shots/${name}.png`, fullPage: true }) }
 const api = async (page: Page, method: string, path: string, body?: unknown) =>
   page.request.fetch(`/v1${path}`, { method, headers: { Authorization: `Bearer ${token()}` }, data: body })
 
-async function login(page: Page) {
+async function login(page: Page, email = 'admin@e2e.test', secret = password()) {
   await page.goto('/')
-  await page.getByLabel('Jeton').fill(token())
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Mot de passe').fill(secret)
   await page.getByRole('button', { name: 'Se connecter' }).click()
   await expect(page.getByRole('heading', { name: 'Produits' })).toBeVisible()
 }
@@ -23,13 +25,20 @@ async function choose(page: Page, label: string | RegExp, search: string, option
   await page.getByRole('option', { name: option }).first().click()
 }
 
-test('connexion : jeton refusé, puis accepté', async ({ page }) => {
+test('connexion : mot de passe refusé, puis accepté ; déconnexion', async ({ page }) => {
   await page.goto('/')
-  await page.getByLabel('Jeton').fill('pim_faux')
+  await page.getByLabel('Email').fill('admin@e2e.test')
+  await page.getByLabel('Mot de passe').fill('pas le bon mot de passe')
   await page.getByRole('button', { name: 'Se connecter' }).click()
-  await expect(page.getByText('Jeton invalide ou révoqué.')).toBeVisible()
+  await expect(page.getByText('email ou mot de passe incorrect')).toBeVisible()
   await shot(page, '01-connexion')
   await login(page)
+  // La session survit au rechargement (cookie HttpOnly), puis se ferme.
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Produits' })).toBeVisible()
+  await page.getByRole('button', { name: 'Admin E2E' }).click()
+  await page.getByRole('menuitem', { name: 'Se déconnecter' }).click()
+  await expect(page.getByRole('heading', { name: 'Connexion' })).toBeVisible()
 })
 
 test('recherche par branche, fiche produit, modification enregistrée', async ({ page }) => {
@@ -186,4 +195,55 @@ test('modèle : attribut, type, langue, et effacement des valeurs d’un attribu
 
   expect((await api(page, 'DELETE', '/products/SAC-E2E')).status()).toBe(204)
   expect((await api(page, 'DELETE', '/document-types/bags')).status()).toBe(204)
+})
+
+test('inscription : un nouvel espace, vide, dont on est administrateur', async ({ page }) => {
+  await page.goto('/signup')
+  await page.getByLabel('Société').fill('Atelier E2E')
+  await page.getByLabel('Votre nom').fill('Camille')
+  await page.getByLabel('Email').fill(`camille.${Date.now()}@e2e.test`)
+  await page.getByLabel('Mot de passe').fill('un mot de passe solide')
+  await page.getByRole('button', { name: "Créer l'espace" }).click()
+  await expect(page.getByRole('heading', { name: 'Produits' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('Atelier E2E')).toBeVisible()
+  await expect(page.getByText('0 produits')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible()
+  await shot(page, '09-inscription')
+})
+
+test('invitation : un lecteur rejoint l’espace et ne peut que consulter', async ({ page, browser }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Utilisateurs' }).click()
+  const email = `lecteur.${Date.now()}@e2e.test`
+  await page.getByLabel('Email').fill(email)
+  await choose(page, /^Rôle$/, 'Lecteur', 'Lecteur')
+  await page.getByRole('button', { name: 'Inviter' }).click()
+  const link = (await page.locator('code').filter({ hasText: '/invitation?token=' }).textContent())!
+  await expect(page.getByText(email)).toBeVisible()
+  await shot(page, '10-utilisateurs')
+
+  // Le lien s'ouvre dans un autre navigateur, sans session.
+  const other = await browser.newContext({ baseURL: 'http://127.0.0.1:4999', locale: 'fr-FR' })
+  const reader = await other.newPage()
+  await reader.goto(new URL(link).pathname + new URL(link).search)
+  await expect(reader.getByRole('heading', { name: /^Rejoindre/ })).toBeVisible()
+  await reader.getByLabel('Votre nom').fill('Lou Lecteur')
+  await reader.getByLabel('Choisissez un mot de passe').fill('mot de passe du lecteur')
+  await reader.getByRole('button', { name: "Rejoindre l'espace" }).click()
+  await expect(reader.getByRole('heading', { name: 'Produits' })).toBeVisible()
+  await expect(reader.getByRole('link', { name: 'Modèle' })).toHaveCount(0)
+  await expect(reader.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0)
+  await reader.goto('/products/SKU-00000005')
+  await expect(reader.getByText('Lecture seule')).toBeVisible()
+  await expect(reader.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0)
+  await shot(reader, '11-lecteur')
+  await other.close()
+
+  // L'admin le voit parmi les membres, et le retire.
+  await page.reload()
+  const row = page.getByRole('row', { name: new RegExp(email.replace('.', '\\.')) })
+  await expect(row).toContainText('Lou Lecteur')
+  page.once('dialog', (d) => d.accept())
+  await row.getByRole('button', { name: 'Retirer' }).click()
+  await expect(page.getByText(email)).toHaveCount(0)
 })
