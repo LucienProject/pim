@@ -2,6 +2,7 @@ import { Badge, Button, Group, SegmentedControl, Table, Text, TextInput } from '
 import { IconSearch } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import type { Attribute, Value } from '../api/client'
+import { labelOf } from '../api/model'
 import { ValueInput } from './ValueInput'
 
 export type Values = { values: Record<string, Value>; translations: Record<string, Record<string, Value>> }
@@ -41,7 +42,7 @@ export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
     return a.localizable ? stored.translations[locale]?.[a.code] : stored.values[a.code]
   }
   const visible = useMemo(() => attributes.filter((a) => {
-    if (search && !a.code.toLowerCase().includes(search.toLowerCase())) return false
+    if (search && ![a.code, ...Object.values(a.labels)].some((s) => s.toLowerCase().includes(search.toLowerCase()))) return false
     if (show === 'all' || search) return true
     return current(a) != null || editKey(a, locale) in edits
   }), [attributes, show, search, stored, edits, locale])
@@ -65,7 +66,8 @@ export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
               <Table.Tr key={a.code} bg={key in edits ? 'yellow.0' : undefined}>
                 <Table.Td>
                   <Group gap={6}>
-                    <Text size="sm" ff="monospace">{a.code}</Text>
+                    <Text size="sm">{labelOf(a, locale)}</Text>
+                    {labelOf(a, locale) !== a.code && <Text size="xs" c="dimmed" ff="monospace">{a.code}</Text>}
                     <Badge size="xs" variant="light" color="gray">{TYPES[a.dataType]}</Badge>
                     {a.localizable && <Badge size="xs" variant="light">{locale}</Badge>}
                   </Group>

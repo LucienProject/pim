@@ -48,11 +48,30 @@ export interface paths {
         /** Langues du client */
         get: operations["getLocales"];
         put?: never;
-        post?: never;
+        /** Ajouter une langue */
+        post: operations["postLocales"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/locales/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Supprimer une langue (valeurs effacées en arrière-plan) */
+        delete: operations["deleteLocalesBy_code"];
+        options?: never;
+        head?: never;
+        /** Changer la langue de repli */
+        patch: operations["patchLocalesBy_code"];
         trace?: never;
     };
     "/document-types": {
@@ -65,7 +84,8 @@ export interface paths {
         /** Types de document */
         get: operations["getDocumentTypes"];
         put?: never;
-        post?: never;
+        /** Créer un type de document */
+        post: operations["postDocumentTypes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -83,10 +103,12 @@ export interface paths {
         get: operations["getDocumentTypesBy_code"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Supprimer un type inutilisé */
+        delete: operations["deleteDocumentTypesBy_code"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Modifier un type : libellés, attributs et leur ordre */
+        patch: operations["patchDocumentTypesBy_code"];
         trace?: never;
     };
     "/attributes": {
@@ -98,6 +120,43 @@ export interface paths {
         };
         /** Attributs, par pages */
         get: operations["getAttributes"];
+        put?: never;
+        /** Créer un attribut */
+        post: operations["postAttributes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/attributes/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lire un attribut et ses types */
+        get: operations["getAttributesBy_code"];
+        put?: never;
+        post?: never;
+        /** Supprimer un attribut (valeurs effacées en arrière-plan) */
+        delete: operations["deleteAttributesBy_code"];
+        options?: never;
+        head?: never;
+        /** Modifier les libellés ou le caractère filtrable */
+        patch: operations["patchAttributesBy_code"];
+        trace?: never;
+    };
+    "/purges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Effacements de valeurs en cours et récents */
+        get: operations["getPurges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -456,6 +515,10 @@ export interface components {
             code: string;
             /** @enum {string} */
             kind: "product" | "category";
+            /** @description libellé par code de langue */
+            labels: {
+                [key: string]: string;
+            };
             attributes: number;
         };
         Attribute: {
@@ -464,11 +527,88 @@ export interface components {
             dataType: "text" | "option" | "number" | "boolean" | "date";
             localizable: boolean;
             filterable: boolean;
+            /** @description libellé par code de langue */
+            labels: {
+                [key: string]: string;
+            };
+        };
+        AttributeDetail: {
+            code: string;
+            /** @enum {string} */
+            dataType: "text" | "option" | "number" | "boolean" | "date";
+            localizable: boolean;
+            filterable: boolean;
+            /** @description libellé par code de langue */
+            labels: {
+                [key: string]: string;
+            };
+            types: string[];
+        };
+        AttributeCreate: {
+            code: string;
+            /** @enum {string} */
+            dataType: "text" | "option" | "number" | "boolean" | "date";
+            localizable?: boolean;
+            filterable?: boolean;
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description types de document qui portent l’attribut dès sa création */
+            types?: string[];
+        };
+        AttributePatch: {
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+            filterable?: boolean;
+        };
+        LocaleCreate: {
+            code: string;
+            fallback?: string | null;
+        };
+        LocalePatch: {
+            fallback?: string | null;
+        };
+        DocumentTypeCreate: {
+            code: string;
+            /** @enum {string} */
+            kind?: "product" | "category";
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+            attributes?: string[];
+        };
+        DocumentTypePatch: {
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan */
+            attributes?: string[];
+        };
+        Purge: {
+            id: number;
+            description: string;
+            /** @enum {string} */
+            status: "pending" | "done" | "failed";
+            /** @description produits modifiés */
+            touched: number;
+            error: string | null;
+            /** @description date ISO 8601 */
+            createdAt: string;
+            finishedAt: string | null;
         };
         DocumentType: {
             code: string;
             /** @enum {string} */
             kind: "product" | "category";
+            /** @description libellé par code de langue */
+            labels: {
+                [key: string]: string;
+            };
             attributes: components["schemas"]["Attribute"][];
         };
         AttributePage: {
@@ -657,6 +797,7 @@ export interface components {
         };
         getLocales200: components["schemas"]["Locale"][];
         getDocumentTypes200: components["schemas"]["DocumentTypeSummary"][];
+        getPurges200: components["schemas"]["Purge"][];
         getChannels200: components["schemas"]["Channel"][];
         getCategories200: components["schemas"]["Category"][];
         getExports200: components["schemas"]["Export"][];
@@ -739,6 +880,204 @@ export interface operations {
             };
         };
     };
+    postLocales: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocaleCreate"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Locale"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteLocalesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchLocalesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalePatch"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Locale"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     getDocumentTypes: {
         parameters: {
             query?: never;
@@ -759,6 +1098,75 @@ export interface operations {
             };
             /** @description Jeton manquant ou invalide */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postDocumentTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentTypeCreate"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentType"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -809,6 +1217,144 @@ export interface operations {
             };
         };
     };
+    deleteDocumentTypesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchDocumentTypesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentTypePatch"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentType"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     getAttributes: {
         parameters: {
             query?: {
@@ -832,6 +1378,283 @@ export interface operations {
             };
             /** @description Jeton manquant ou invalide */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAttributes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttributeCreate"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttributeDetail"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getAttributesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttributeDetail"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteAttributesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchAttributesBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttributePatch"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttributeDetail"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getPurges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["getPurges200"];
+                };
+            };
+            /** @description Jeton manquant ou invalide */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce jeton */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

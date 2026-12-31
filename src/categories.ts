@@ -42,7 +42,7 @@ export async function getCategory(t: Tenant, code: string): Promise<CategoryView
     const r = await find(c, code)
     const { rows } = await c.query<{ locale_id: number; values: Record<string, Value> }>(
       'SELECT locale_id, values FROM category_values WHERE category_id = $1', [r.id])
-    return { ...summary(model, r), ...toCodes(model, rows) }
+    return { ...summary(model, r), ...toCodes(model, rows, model.typeAttributes.get(r.document_type_id ?? -1)) }
   })
 }
 

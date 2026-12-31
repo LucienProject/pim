@@ -25,9 +25,20 @@ export const ROUTES: Route[] = [
   { method: 'get', path: '/openapi.json', summary: 'Cette description', tag: 'Service', public: true, responses: { 200: z.record(z.string(), z.unknown()) } },
 
   { method: 'get', path: '/locales', summary: 'Langues du client', tag: 'Modèle', responses: { 200: z.array(S.Locale) } },
+  { method: 'post', path: '/locales', summary: 'Ajouter une langue', tag: 'Modèle', body: S.LocaleCreate, responses: { 201: S.Locale, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'patch', path: '/locales/{code}', summary: 'Changer la langue de repli', tag: 'Modèle', body: S.LocalePatch, responses: { 200: S.Locale, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/locales/{code}', summary: 'Supprimer une langue (valeurs effacées en arrière-plan)', tag: 'Modèle', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
   { method: 'get', path: '/document-types', summary: 'Types de document', tag: 'Modèle', responses: { 200: z.array(S.DocumentTypeSummary) } },
+  { method: 'post', path: '/document-types', summary: 'Créer un type de document', tag: 'Modèle', body: S.DocumentTypeCreate, responses: { 201: S.DocumentType, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
   { method: 'get', path: '/document-types/{code}', summary: 'Type de document et ses attributs', tag: 'Modèle', responses: { 200: S.DocumentType, 404: S.ApiError } },
+  { method: 'patch', path: '/document-types/{code}', summary: 'Modifier un type : libellés, attributs et leur ordre', tag: 'Modèle', body: S.DocumentTypePatch, responses: { 200: S.DocumentType, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/document-types/{code}', summary: 'Supprimer un type inutilisé', tag: 'Modèle', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
   { method: 'get', path: '/attributes', summary: 'Attributs, par pages', tag: 'Modèle', query: S.Page, responses: { 200: S.AttributePage } },
+  { method: 'post', path: '/attributes', summary: 'Créer un attribut', tag: 'Modèle', body: S.AttributeCreate, responses: { 201: S.AttributeDetail, 403: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'get', path: '/attributes/{code}', summary: 'Lire un attribut et ses types', tag: 'Modèle', responses: { 200: S.AttributeDetail, 404: S.ApiError } },
+  { method: 'patch', path: '/attributes/{code}', summary: 'Modifier les libellés ou le caractère filtrable', tag: 'Modèle', body: S.AttributePatch, responses: { 200: S.AttributeDetail, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/attributes/{code}', summary: 'Supprimer un attribut (valeurs effacées en arrière-plan)', tag: 'Modèle', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
+  { method: 'get', path: '/purges', summary: 'Effacements de valeurs en cours et récents', tag: 'Modèle', responses: { 200: z.array(S.Purge), 403: S.ApiError } },
   { method: 'get', path: '/channels', summary: 'Canaux', tag: 'Modèle', responses: { 200: z.array(S.Channel) } },
 
   { method: 'post', path: '/products/search', summary: 'Rechercher des produits', tag: 'Produits', body: S.Search, responses: { 200: S.SearchResult, 422: S.ApiError } },
@@ -59,7 +70,9 @@ export const ROUTES: Route[] = [
 const NAMED: Record<string, z.ZodType> = {
   Value: S.Value, Filter: S.Filter, Product: S.Product, ProductCreate: S.ProductCreate, ProductPatch: S.ProductPatch,
   Search: S.Search, SearchResult: S.SearchResult, Locale: S.Locale, DocumentTypeSummary: S.DocumentTypeSummary,
-  Attribute: S.Attribute, DocumentType: S.DocumentType, AttributePage: S.AttributePage, Category: S.Category,
+  Attribute: S.Attribute, AttributeDetail: S.AttributeDetail, AttributeCreate: S.AttributeCreate, AttributePatch: S.AttributePatch,
+  LocaleCreate: S.LocaleCreate, LocalePatch: S.LocalePatch, DocumentTypeCreate: S.DocumentTypeCreate, DocumentTypePatch: S.DocumentTypePatch,
+  Purge: S.Purge, DocumentType: S.DocumentType, AttributePage: S.AttributePage, Category: S.Category,
   CategoryCreate: S.CategoryCreate, CategoryPatch: S.CategoryPatch, Channel: S.Channel, Job: S.Job, ExportStart: S.ExportStart,
   Export: S.Export, Import: S.Import, ImportPatch: S.ImportPatch, ImportRun: S.ImportRun, ImportStarted: S.ImportStarted,
   ImportTarget: S.Target, ApiError: S.ApiError

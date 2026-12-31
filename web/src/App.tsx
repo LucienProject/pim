@@ -1,6 +1,6 @@
 import { AppShell, Burger, Button, Group, NavLink, Text } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { IconBinaryTree, IconDownload, IconPackage, IconUpload } from '@tabler/icons-react'
+import { IconBinaryTree, IconDownload, IconPackage, IconSchema, IconUpload } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink as RouterLink, Route, Routes } from 'react-router'
@@ -10,6 +10,7 @@ import { Exports } from './pages/Exports'
 import { ImportDetail } from './pages/ImportDetail'
 import { Imports } from './pages/Imports'
 import { Login } from './pages/Login'
+import { Model } from './pages/Model'
 import { ProductPage } from './pages/Product'
 import { Products } from './pages/Products'
 
@@ -17,7 +18,8 @@ const NAV = [
   { to: '/products', label: 'Produits', icon: IconPackage },
   { to: '/categories', label: 'Arborescence', icon: IconBinaryTree },
   { to: '/imports', label: 'Imports', icon: IconUpload },
-  { to: '/exports', label: 'Exports', icon: IconDownload }
+  { to: '/exports', label: 'Exports', icon: IconDownload },
+  { to: '/model', label: 'Modèle', icon: IconSchema }
 ]
 
 export function App() {
@@ -37,6 +39,7 @@ export function App() {
           <Route path="/imports" element={<Imports />} />
           <Route path="/imports/:id" element={<ImportDetail />} />
           <Route path="/exports" element={<Exports />} />
+          <Route path="/model" element={<Model />} />
           <Route path="*" element={<Navigate to="/products" replace />} />
         </Routes>
       </Shell>

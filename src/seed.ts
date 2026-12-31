@@ -122,6 +122,10 @@ async function model(c: pg.Client): Promise<void> {
   await c.query(`INSERT INTO document_type (id, code, kind) VALUES ($1, $2, 'category')`, [CATEGORY_TYPE.id, CATEGORY_TYPE.code])
   await c.query('INSERT INTO document_type_attribute SELECT $1, a, o FROM unnest($2::int[]) WITH ORDINALITY u(a, o)',
     [CATEGORY_TYPE.id, CATEGORY_TYPE.attributes])
+  // Identifiants écrits explicitement ci-dessus : les suivants, attribués par la base, partent après.
+  for (const table of ['locale', 'attribute', 'document_type']) {
+    await c.query(`SELECT setval(pg_get_serial_sequence('pim.${table}', 'id'), (SELECT max(id) FROM ${table}))`)
+  }
 }
 
 /** Arborescence interne : pim > un nœud par type > feuilles. Renvoie l'identifiant de chaque nœud par code. */

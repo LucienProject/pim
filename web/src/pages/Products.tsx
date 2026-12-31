@@ -5,7 +5,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { api, unwrap, type Filter } from '../api/client'
-import { useAttributes, useCategories, useDocumentTypes } from '../api/model'
+import { labelOf, useAttributes, useCategories, useDocumentTypes } from '../api/model'
 import { CategorySelect } from '../components/CategorySelect'
 
 type Condition = { attr: string | null; value: string }
@@ -74,12 +74,12 @@ export function Products() {
           <Group grow align="flex-end">
             <CategorySelect label="Branche" placeholder="Toute l'arborescence" value={category} onChange={(v) => set('category', v)} />
             <Select label="Type" placeholder="Tous les types" clearable value={type} onChange={(v) => set('type', v)}
-              data={types.filter((t) => t.kind === 'product').map((t) => t.code)} />
+              data={types.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t) }))} />
           </Group>
           {conditions.map((c, i) => (
             <Group key={i} align="flex-end" grow>
               <Select label={i === 0 ? 'Attribut' : undefined} placeholder="Attribut filtrable" searchable limit={100} value={c.attr}
-                data={filterable.map((a) => a.code)} onChange={(attr) => setConditions(conditions.map((x, j) => (j === i ? { ...x, attr } : x)))} />
+                data={filterable.map((a) => ({ value: a.code, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` }))} onChange={(attr) => setConditions(conditions.map((x, j) => (j === i ? { ...x, attr } : x)))} />
               <Group gap="xs" align="flex-end" wrap="nowrap">
                 <TextInput label={i === 0 ? 'Valeur égale à' : undefined} style={{ flex: 1 }} value={c.value}
                   onChange={(e) => { const value = e.currentTarget.value; setConditions(conditions.map((x, j) => (j === i ? { ...x, value } : x))) }} />

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, download, unwrap, type Import, type ImportTarget } from '../api/client'
-import { useAttributes, useDocumentTypes, useLocales } from '../api/model'
+import { labelOf, useAttributes, useDocumentTypes, useLocales } from '../api/model'
 import { StatusBadge } from '../components/Status'
 
 type Options = NonNullable<Import['options']>
@@ -35,7 +35,7 @@ export function ImportDetail() {
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
   const targets = useMemo(() => run.data ? [
     { group: 'Champs', items: [{ value: 'ignore', label: 'Ignorer la colonne' }, ...FIELDS[run.data.kind].map(([value, label]) => ({ value, label }))] },
-    { group: 'Attributs', items: attributes.map((a) => ({ value: `attr:${a.code}`, label: a.code })) }
+    { group: 'Attributs', items: attributes.map((a) => ({ value: `attr:${a.code}`, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` })) }
   ] : [], [attributes, run.data?.kind])
 
   const saveMapping = async () => {
@@ -153,7 +153,7 @@ export function ImportDetail() {
             <Stack gap="sm">
               <Text fw={600}>Options</Text>
               {r.kind === 'products' && <Select label="Type des produits créés" description="Si le fichier n'a pas de colonne type" clearable disabled={running}
-                data={types.filter((t) => t.kind === 'product').map((t) => t.code)} value={options.type ?? null}
+                data={types.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t) }))} value={options.type ?? null}
                 onChange={(v) => setOptions({ ...options, type: v ?? undefined })} />}
               <Select label="Cellules vides" disabled={running} allowDeselect={false} value={options.emptyValues ?? 'ignore'}
                 data={[{ value: 'ignore', label: 'Ne rien changer' }, { value: 'erase', label: 'Effacer la valeur' }]}

@@ -65,12 +65,16 @@ async function resolve(code: string): Promise<Tenant> {
     `SELECT id, database, search_index FROM catalog.tenant WHERE code = $1 AND status = 'active'`, [code])
   if (!row) throw new NotFoundError(`client « ${code} » introuvable`)
   const pool = new pg.Pool({ ...server, ...app, database: row.database, options: SEARCH_PATH, max: POOL_SIZE })
+  // Une connexion inactive coupée par le serveur (redémarrage, base supprimée) est retirée du pool, sans
+  // arrêter le processus : sans ce gestionnaire, l'erreur émise par pg serait fatale.
+  pool.on('error', (e) => console.warn(`client « ${code} » : connexion perdue (${e.message})`))
   return { id: row.id, code, database: row.database, index: row.search_index, pool }
 }
 
 /** Requête en lecture sur l'annuaire, avec le compte de l'application. */
 export async function directoryQuery<T extends pg.QueryResultRow>(text: string, params: unknown[]): Promise<T[]> {
   directory ??= new pg.Pool({ ...server, ...app, database: PREFIX, max: 2 })
+    .on('error', (e) => console.warn(`annuaire : connexion perdue (${e.message})`))
   return (await directory.query<T>(text, params)).rows
 }
 

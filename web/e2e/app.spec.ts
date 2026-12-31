@@ -115,3 +115,75 @@ test('export : lancement, suivi puis téléchargement', async ({ page }) => {
   await button.click()
   expect((await download).suggestedFilename()).toMatch(/^export-web-\d+\.zip$/)
 })
+
+test('modèle : attribut, type, langue, et effacement des valeurs d’un attribut retiré', async ({ page }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Modèle' }).click()
+  await expect(page.getByRole('heading', { name: 'Modèle de données' })).toBeVisible()
+
+  // Le client de démonstration a ses 10 000 attributs : on en supprime un inutilisé avant d'en créer un.
+  await page.getByPlaceholder('Chercher par code ou libellé').fill('attr_10000')
+  await page.getByRole('cell', { name: 'attr_10000', exact: true }).click()
+  const edit = page.getByRole('dialog')
+  await expect(edit.getByText('Porté par aucun type')).toBeVisible()
+  page.once('dialog', (d) => d.accept())
+  await edit.getByRole('button', { name: 'Supprimer' }).click()
+  await expect(page.getByText('Attribut « attr_10000 » supprimé')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Nouvel attribut' }).click()
+  const create = page.getByRole('dialog', { name: 'Nouvel attribut' })
+  await create.getByLabel('Code').fill('eco_score')
+  await create.getByLabel('Libellé (fr_FR)').fill('Éco-score')
+  await choose(page, 'Type de données', 'Nombre', 'Nombre')
+  await create.getByRole('button', { name: 'Créer' }).click()
+  await expect(page.getByText('Attribut « eco_score » créé')).toBeVisible()
+
+  // Un type « Sacs » qui porte la couleur et le nouvel attribut.
+  await page.getByRole('tab', { name: 'Types de document' }).click()
+  await page.getByRole('button', { name: 'Nouveau type' }).click()
+  const newType = page.getByRole('dialog', { name: 'Nouveau type de document' })
+  await newType.getByLabel('Code').fill('bags')
+  await newType.getByLabel('Libellé (fr_FR)').fill('Sacs')
+  await newType.getByRole('button', { name: 'Créer' }).click()
+  await expect(page.getByRole('heading', { name: 'bags' })).toBeVisible()
+  await choose(page, /^Attributs/, 'color', /^color$/)
+  await choose(page, /^Attributs/, 'eco', 'Éco-score (eco_score)')
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Type enregistré')).toBeVisible()
+  await expect(page.getByText('Attributs (2 / 2 000)')).toBeVisible()
+  await shot(page, '07-modele-type')
+
+  // La fiche affiche le libellé de l'attribut.
+  expect((await api(page, 'POST', '/products', { code: 'SAC-E2E', type: 'bags', values: { color: 'red', eco_score: 7 } })).status()).toBe(201)
+  await page.goto('/products/SAC-E2E')
+  await expect(page.getByText('Éco-score')).toBeVisible()
+
+  // Retirer l'attribut du type : la fiche ne le montre plus, et ses valeurs sont effacées en arrière-plan.
+  await page.getByRole('link', { name: 'Modèle' }).click()
+  await page.getByRole('tab', { name: 'Types de document' }).click()
+  await page.getByRole('button', { name: /^Sacs/ }).click()
+  await page.getByRole('button', { name: 'Retirer eco_score' }).click()
+  await expect(page.getByText('1 attribut(s) retiré(s) : leurs valeurs seront effacées')).toBeVisible()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Type enregistré')).toBeVisible()
+  await expect.poll(async () => (await (await api(page, 'GET', '/purges')).json())
+    .find((p: { description: string }) => p.description.includes('eco_score'))?.status).toBe('done')
+  const sac = await (await api(page, 'GET', '/products/SAC-E2E')).json()
+  expect(sac.values).toEqual({ color: 'red' })
+  expect(sac.version).toBe(2)
+
+  // Langues : la 30e est atteinte, on en remplace une.
+  await page.getByRole('tab', { name: 'Langues' }).click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('row', { name: /ko_KR/ }).getByRole('button', { name: 'Supprimer' }).click()
+  await expect(page.getByRole('cell', { name: 'ko_KR' })).toHaveCount(0)
+  await page.getByLabel('Nouvelle langue').fill('es_AR')
+  await choose(page, /^Langue de repli$/, 'es_ES', 'es_ES')
+  await page.getByRole('button', { name: 'Ajouter' }).click()
+  await expect(page.getByRole('cell', { name: 'es_AR' })).toBeVisible()
+  await shot(page, '08-modele-langues')
+
+  expect((await api(page, 'DELETE', '/products/SAC-E2E')).status()).toBe(204)
+  expect((await api(page, 'DELETE', '/document-types/bags')).status()).toBe(204)
+})

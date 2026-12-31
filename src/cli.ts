@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 import { exportChannel } from './exporter.ts'
 import { drainOutbox, reindex } from './indexer.ts'
+import { runPurges } from './purge.ts'
 import { ensureCatalog, migrateAll, migrateTenant, migrationStatus } from './migrations.ts'
 import { seed } from './seed.ts'
 import { closeTenants, createTenant, dropTenant, openTenant } from './tenants.ts'
@@ -94,6 +95,7 @@ try {
     }
     case 'index': console.log(`${await reindex(await tenant())} produits indexés`); break
     case 'drain': console.log(`${await drainOutbox(await tenant())} modifications traitées`); break
+    case 'purge': console.log(`${await runPurges(await tenant())} produit(s) modifié(s) par les effacements en attente`); break
     case 'export': {
       if (a.format !== 'jsonl' && a.format !== 'csv') throw new Error('--format : jsonl ou csv')
       console.log(await exportChannel(await tenant(), {

@@ -11,6 +11,8 @@ export type Model = {
   locales: Map<number, Locale>
   types: Map<number, { id: number; code: string; kind: 'product' | 'category' }>
   categories: Map<number, Category>
+  /** Attributs de chaque type de document. */
+  typeAttributes: Map<number, Set<number>>
   /** Les mêmes, par code : l'API ne parle qu'en codes. */
   byCode: {
     attributes: Map<string, Attribute>
@@ -46,10 +48,13 @@ async function readModel(c: pg.ClientBase): Promise<Model> {
   const locales = await c.query<Locale>('SELECT id, code, fallback_id FROM locale ORDER BY id')
   const types = await c.query<{ id: number; code: string; kind: 'product' | 'category' }>('SELECT id, code, kind FROM document_type ORDER BY id')
   const categories = await c.query<Category>('SELECT id, parent_id, code FROM category')
+  const links = await c.query<{ document_type_id: number; attribute_id: number }>('SELECT document_type_id, attribute_id FROM document_type_attribute')
+  const typeAttributes = new Map(types.rows.map((t) => [t.id, new Set<number>()]))
+  for (const l of links.rows) typeAttributes.get(l.document_type_id)?.add(l.attribute_id)
   const byId = <T extends { id: number }>(rows: T[]) => new Map(rows.map((x) => [x.id, x]))
   const byCode = <T extends { code: string }>(rows: T[]) => new Map(rows.map((x) => [x.code, x]))
   return {
-    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows),
+    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows), typeAttributes,
     byCode: {
       attributes: byCode(attributes.rows), locales: byCode(locales.rows), types: byCode(types.rows), categories: byCode(categories.rows)
     }

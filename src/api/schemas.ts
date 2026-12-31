@@ -50,6 +50,26 @@ export const ExportStart = z.strictObject({
   format: z.enum(['jsonl', 'csv']).optional(), locales: z.array(z.string()).min(1).optional(), attributes: z.array(z.string()).min(1).optional()
 })
 
+// ---- Modèle de données ----
+const dataType = z.enum(['text', 'option', 'number', 'boolean', 'date'])
+const kind = z.enum(['product', 'category'])
+const Labels = z.record(z.string(), z.string().max(255)).describe('libellé par code de langue')
+export const LocaleCreate = z.strictObject({ code: z.string(), fallback: z.string().nullable().optional() })
+export const LocalePatch = z.strictObject({ fallback: z.string().nullable().optional() })
+export const AttributeCreate = z.strictObject({
+  code: z.string(), dataType, localizable: z.boolean().optional(), filterable: z.boolean().optional(), labels: Labels.optional(),
+  types: z.array(z.string()).optional().describe('types de document qui portent l’attribut dès sa création')
+})
+export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional() })
+export const DocumentTypeCreate = z.strictObject({
+  code: z.string(), kind: kind.optional(), labels: Labels.optional(), attributes: z.array(z.string()).max(2000).optional()
+})
+export const DocumentTypePatch = z.strictObject({
+  labels: Labels.optional(),
+  attributes: z.array(z.string()).max(2000).optional()
+    .describe('liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan')
+})
+
 export const Page = z.strictObject({
   after: z.string().regex(/^\d+$/).optional(),
   limit: z.coerce.number().int().min(1).max(2000).optional()
@@ -91,11 +111,14 @@ export const SearchResult = z.object({
   next: z.string().nullable().describe('à renvoyer dans `after` pour la page suivante ; null à la dernière page')
 })
 export const Locale = z.object({ code: z.string(), fallback: z.string().nullable() })
-export const DocumentTypeSummary = z.object({ code: z.string(), kind: z.enum(['product', 'category']), attributes: z.number().int() })
-export const Attribute = z.object({
-  code: z.string(), dataType: z.enum(['text', 'option', 'number', 'boolean', 'date']), localizable: z.boolean(), filterable: z.boolean()
+export const DocumentTypeSummary = z.object({ code: z.string(), kind, labels: Labels, attributes: z.number().int() })
+export const Attribute = z.object({ code: z.string(), dataType, localizable: z.boolean(), filterable: z.boolean(), labels: Labels })
+export const AttributeDetail = Attribute.extend({ types: z.array(z.string()) })
+export const DocumentType = z.object({ code: z.string(), kind, labels: Labels, attributes: z.array(Attribute) })
+export const Purge = z.object({
+  id: z.number().int(), description: z.string(), status: z.enum(['pending', 'done', 'failed']),
+  touched: z.number().int().describe('produits modifiés'), error: z.string().nullable(), createdAt: date, finishedAt: date.nullable()
 })
-export const DocumentType = z.object({ code: z.string(), kind: z.enum(['product', 'category']), attributes: z.array(Attribute) })
 export const AttributePage = z.object({ items: z.array(Attribute), next: z.string().nullable() })
 export const Category = z.object({
   code: z.string(), parent: z.string().nullable(), path: z.string(), position: z.number().int(), active: z.boolean(),

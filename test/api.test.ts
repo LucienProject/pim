@@ -102,10 +102,10 @@ test('modèle de données : langues, types, attributs par pages', async () => {
   const locales = (await call({ url: '/locales' })).body
   assert.deepEqual(locales.slice(0, 2), [{ code: 'en_US', fallback: null }, { code: 'fr_FR', fallback: null }])
   const types = (await call({ url: '/document-types' })).body
-  assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', attributes: 3 })
+  assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', labels: {}, attributes: 3 })
   const shoes = (await call({ url: '/document-types/shoes' })).body
   assert.equal(shoes.attributes.length, 2000)
-  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true })
+  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true, labels: {} })
   const page1 = (await call({ url: '/attributes?limit=1000' })).body
   const page2 = (await call({ url: `/attributes?limit=1000&after=${page1.next}` })).body
   assert.equal(page1.items.length + page2.items.length, 2000)
@@ -279,4 +279,51 @@ test('import par l\'API : dépôt du fichier, correspondance, exécution en tâc
   assert.equal(json.status, 422)
   assert.equal((await call({ method: 'POST', url: '/imports?name=x.pdf', raw: 'x', type: 'text/csv' })).status, 422)
   assert.equal((await call({ method: 'POST', url: '/imports?name=x.csv', raw: file, type: 'text/csv', token: shoesOnly })).status, 403)
+})
+
+// En dernier : modifie le modèle partagé par les autres tests.
+test('modifier le modèle : langues, attributs, types, et effacement des valeurs', async () => {
+  const post = (url: string, body: unknown, token?: string) => call({ method: 'POST', url, body, ...(token ? { token } : {}) })
+  assert.equal((await post('/locales', { code: 'es_AR' }, shoesOnly)).status, 403)
+  assert.equal((await call({ method: 'DELETE', url: '/attributes/color', token: shoesOnly })).status, 403)
+
+  // Le client de démonstration est à ses plafonds : 30 langues, 10 000 attributs, 2 000 attributs par type.
+  assert.equal((await post('/locales', { code: 'es_AR' })).status, 422)
+  assert.equal((await call({ method: 'DELETE', url: '/locales/ko_KR' })).status, 204)
+  assert.deepEqual((await post('/locales', { code: 'es_AR', fallback: 'es_ES' })).body, { code: 'es_AR', fallback: 'es_ES' })
+  assert.deepEqual((await call({ method: 'PATCH', url: '/locales/es_AR', body: { fallback: null } })).body, { code: 'es_AR', fallback: null })
+  assert.equal((await post('/locales', { code: 'es_AR' })).status, 409)
+
+  assert.equal((await post('/attributes', { code: 'eco_score', dataType: 'number' })).status, 422)
+  assert.equal((await call({ method: 'DELETE', url: '/attributes/attr_10000' })).status, 204)
+  const created = await post('/attributes', { code: 'eco_score', dataType: 'number', labels: { fr_FR: 'Éco-score' } })
+  assert.equal(created.status, 201)
+  assert.equal((await post('/attributes', { code: 'eco_score', dataType: 'number' })).status, 409)
+  assert.equal((await post('/attributes', { code: 'x', dataType: 'number', unknown: 1 })).status, 422)
+  assert.equal((await call({ method: 'PATCH', url: '/document-types/shoes', body: { attributes: [...(await call({ url: '/document-types/shoes' })).body.attributes.map((a: any) => a.code), 'eco_score'] } })).status, 422)
+
+  const bags = await post('/document-types', { code: 'bags', labels: { fr_FR: 'Sacs' }, attributes: ['color', 'eco_score'] })
+  assert.equal(bags.status, 201)
+  assert.deepEqual(bags.body.attributes.map((a: any) => a.code), ['color', 'eco_score'])
+  assert.deepEqual((await call({ url: '/attributes/eco_score' })).body.types, ['bags'])
+  const patched = await call({ method: 'PATCH', url: '/attributes/eco_score', body: { labels: { fr_FR: 'Score', en_US: 'Score' } } })
+  assert.deepEqual(patched.body.labels, { fr_FR: 'Score', en_US: 'Score' })
+
+  assert.equal((await post('/products', { code: 'SAC-1', type: 'bags', values: { color: 'red', eco_score: 7 } })).status, 201)
+  assert.equal((await call({ method: 'DELETE', url: '/document-types/bags' })).status, 409)
+  const removed = await call({ method: 'PATCH', url: '/document-types/bags', body: { attributes: ['color'] } })
+  assert.deepEqual(removed.body.attributes.map((a: any) => a.code), ['color'])
+  assert.deepEqual((await call({ url: '/products/SAC-1' })).body.values, { color: 'red' })
+
+  // L'effacement tourne en tâche de fond : la liste des purges le montre terminé.
+  let purge: any
+  for (let i = 0; i < 100 && purge?.status !== 'done'; i++) {
+    purge = (await call({ url: '/purges' })).body.find((p: any) => /eco_score/.test(p.description))
+    if (purge?.status !== 'done') await new Promise((r) => setTimeout(r, 50))
+  }
+  assert.equal(purge.status, 'done')
+  assert.equal(purge.touched, 1)
+  assert.equal((await call({ url: '/products/SAC-1' })).body.version, 2)
+  assert.equal((await call({ method: 'DELETE', url: '/products/SAC-1' })).status, 204)
+  assert.equal((await call({ method: 'DELETE', url: '/document-types/bags' })).status, 204)
 })

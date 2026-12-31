@@ -96,7 +96,8 @@ curl -H "Authorization: Bearer pim_…" localhost:3000/v1/products/SKU-00000005
 | Route | Rôle |
 |---|---|
 | `GET /v1/health`, `GET /v1/openapi.json` | Santé du service et description OpenAPI 3.1, sans jeton |
-| `GET /v1/locales`, `/document-types`, `/document-types/:code`, `/attributes`, `/channels` | Modèle de données (attributs par pages) et canaux |
+| `GET /v1/locales`, `/document-types`, `/document-types/:code`, `/attributes`, `/attributes/:code`, `/channels` | Modèle de données (attributs par pages) et canaux |
+| `POST/PATCH/DELETE` sur `/v1/locales`, `/v1/document-types`, `/v1/attributes`, et `GET /v1/purges` | Édition du modèle (voir plus bas) et effacements de valeurs en cours |
 | `GET/PATCH/DELETE /v1/products/:code`, `POST /v1/products` | Fiche produit : valeurs, traductions, nœud interne |
 | `POST /v1/products/search` | Filtre écrit avec des codes, pages de 1 000 au plus (`next` → `after`) |
 | `GET/POST /v1/categories`, `GET/PATCH/DELETE /v1/categories/:code` | Arborescence interne et attributs des nœuds |
@@ -132,6 +133,43 @@ Sans cache du modèle, ces appels prenaient 7 à 9 ms (relecture des 10 000 attr
 - **OpenAPI** : `GET /v1/openapi.json`, produit depuis les schémas zod des requêtes et des réponses
   ([src/api/openapi.ts](src/api/openapi.ts)). Les tests vérifient que chaque route du serveur y figure (et
   inversement), et que chaque réponse reçue respecte le schéma annoncé pour son statut.
+
+## Édition du modèle de données
+
+Langues, attributs et types de document se créent, se modifient et se suppriment par l'API
+([src/datamodel.ts](src/datamodel.ts)), réservée aux jetons à accès complet, et par l'écran « Modèle ».
+
+- **Libellés traduits** sur les attributs et les types, par code de langue (`{ "fr_FR": "Couleur" }`).
+  Une langue inconnue est refusée ; un libellé vide est retiré.
+- **Codes** : lettres, chiffres et `_`, uniques sans tenir compte de la casse. `code`, `type`,
+  `category`, `parent`, `position`, `active`, `label` et `ignore` sont réservés par l'import.
+- **Figé après création** : le code, le type de données et le caractère traduit d'un attribut.
+  Les changer réinterpréterait les valeurs existantes ; on crée un nouvel attribut, puis on reprend les
+  valeurs par import. Rendre un attribut filtrable (ou non) réindexe les produits des types qui le portent.
+- **Types** : `PATCH` reçoit la liste complète et ordonnée des attributs. Un nouvel attribut est ajouté,
+  un absent est retiré, l'ordre est celui de la fiche. Un type ne se supprime que sans produit ni nœud.
+- **Langues** : une seule langue de repli, sans chaîne (une langue de repli n'en a pas elle-même),
+  comme l'appliquent la lecture et les exports. Supprimer une langue retire aussi ses libellés et le
+  repli des langues qui s'y reportaient.
+- **Filtres de canal** : un attribut, une langue ou un type utilisé par le filtre d'un nœud de canal ne
+  peut pas être supprimé (409, avec les nœuds concernés), sans quoi l'export échouerait.
+- **Identifiants jamais réutilisés** (identités PostgreSQL) : une valeur encore en base le temps de son
+  effacement ne peut pas être rattachée à un nouvel attribut ou à une nouvelle langue.
+- Les modifications du modèle sont sérialisées par client (verrou consultatif), et le cache du modèle
+  suit par le compteur `model_version`.
+
+**Effacement des valeurs** ([src/purge.ts](src/purge.ts)). Retirer un attribut d'un type (ou le supprimer)
+et supprimer une langue changent le modèle tout de suite : la valeur n'est plus ni lue, ni écrite, ni
+exportée. Les valeurs elles-mêmes partent ensuite, en arrière-plan, par lots de 1 000 produits verrouillés
+dans le même ordre qu'une écriture. Chaque produit modifié change de version (l'export différentiel le
+reprend), reçoit une entrée d'historique (auteur `modèle`, avec les valeurs effacées) et passe par
+l'outbox. La file `value_purge` garde un curseur : une purge interrompue reprend au prochain démarrage de
+l'API, ou par `node src/cli.ts purge --tenant …`. Un attribut ne peut pas revenir dans un type tant que
+l'effacement de ses anciennes valeurs n'est pas fini (409).
+
+Mesuré sur le client de 500 000 produits × 30 langues : retirer `name` (traduit, 30 langues) du type
+`shoes` modifie le modèle aussitôt, puis efface ses valeurs sur 200 000 produits en 86 s et les réindexe
+en 66 s. Les fiches restent modifiables pendant ce temps.
 
 ## Import CSV/Excel
 
@@ -194,9 +232,12 @@ npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et clie
 | Arborescence | Arbre, fiche du nœud (libellé, parent, position, type, actif, attributs), création, suppression, lien vers ses produits |
 | Imports | Dépôt CSV/XLSX, correspondance colonne par colonne avec exemples, options, vérification puis import, compteurs et erreurs, rapport complet |
 | Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
+| Modèle | Attributs (recherche, création, libellés par langue, filtrable, suppression), types (libellé, attributs ajoutés, retirés et ordonnés), langues (repli, ajout, suppression), effacements en cours |
 
-Six parcours Playwright couvrent ces écrans (connexion, recherche et modification d'une fiche, conflit
-de version, arborescence, import complet, export). Un test vérifie aussi que `web/openapi.json` correspond
+Les libellés des attributs et des types remplacent leurs codes dans la fiche, les filtres et l'import.
+
+Sept parcours Playwright couvrent ces écrans (connexion, recherche et modification d'une fiche, conflit
+de version, arborescence, import complet, export, modèle). Un test vérifie aussi que `web/openapi.json` correspond
 à l'API : modifier l'API sans régénérer les types du front fait échouer `npm test`.
 
 ## Démarrer
@@ -255,12 +296,15 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - Un export interrompu repart de zéro.
 - L'annuaire lui-même (`db/catalog.sql`) n'est pas versionné : il se met à jour par instructions
   idempotentes, ce qui suffit tant qu'il reste une seule table.
-- Rendre un attribut filtrable ou changer une langue de repli demande une réindexation complète.
-- Il n'y a pas encore d'utilisateurs : l'appelant choisit le profil d'accès. Aucune interface ne crée
-  ni ne déplace de nœud ; le prototype passe par SQL.
+- Changer une langue de repli change les valeurs exportées sans changer la version des produits :
+  l'export suivant doit être complet, et l'index doit être reconstruit (`index`).
+- L'API n'indexe pas elle-même ses écritures de produits : l'outbox est vidée par un export, une purge,
+  ou `node src/cli.ts drain`. Une modification n'apparaît donc pas tout de suite dans la recherche.
+- Il n'y a pas encore d'utilisateurs : l'appelant choisit le profil d'accès.
 - Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
   PIM) attendent la gestion des médias.
 - Les exports tournent dans le processus de l'API : un redémarrage les interrompt. Il faut un worker.
+- Les effacements de valeurs tournent aussi dans le processus de l'API (ils reprennent au redémarrage).
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé aux jetons à
   accès complet, et tourne lui aussi dans le processus de l'API.
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de

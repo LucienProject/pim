@@ -157,7 +157,7 @@ export function toChanges(model: Model, input: ValuesInput): Change[] {
 async function view(c: pg.ClientBase, model: Model, code: string, p: Row): Promise<ProductView> {
   const { rows } = await c.query<{ locale_id: number; values: Record<string, Value> }>(
     'SELECT locale_id, values FROM product_values WHERE product_id = $1', [p.id])
-  const { values, translations } = toCodes(model, rows)
+  const { values, translations } = toCodes(model, rows, model.typeAttributes.get(p.document_type_id))
   return {
     code, type: model.types.get(p.document_type_id)!.code,
     category: p.category_id === null ? null : model.categories.get(p.category_id)!.code,
@@ -165,12 +165,15 @@ async function view(c: pg.ClientBase, model: Model, code: string, p: Row): Promi
   }
 }
 
-/** Lignes de valeurs par langue -> valeurs et traductions par code. */
-export function toCodes(model: Model, rows: { locale_id: number; values: Record<string, Value> }[]) {
+/**
+ * Lignes de valeurs par langue -> valeurs et traductions par code. `allowed` écarte les valeurs d'un attribut
+ * retiré du type, encore en base le temps de leur effacement (src/purge.ts).
+ */
+export function toCodes(model: Model, rows: { locale_id: number; values: Record<string, Value> }[], allowed?: Set<number>) {
   const named = (record: Record<string, Value>) =>
     Object.fromEntries(Object.entries(record).flatMap(([id, v]) => {
       const a = model.attributes.get(Number(id))
-      return a ? [[a.code, v]] : []
+      return a && (!allowed || allowed.has(a.id)) ? [[a.code, v]] : []
     }))
   const values: Record<string, Value> = {}
   const translations: Record<string, Record<string, Value>> = {}
@@ -194,9 +197,7 @@ type Store = (typeof VALUES)[keyof typeof VALUES]
 
 export async function writeValues(c: pg.ClientBase, model: Model, store: Store, ownerId: number, typeId: number, changes: Change[]) {
   if (!changes.length) return []
-  const allowed = new Set((await c.query<{ attribute_id: number }>(
-    'SELECT attribute_id FROM document_type_attribute WHERE document_type_id = $1 AND attribute_id = ANY($2)',
-    [typeId, changes.map((x) => x.attributeId)])).rows.map((r) => r.attribute_id))
+  const allowed = model.typeAttributes.get(typeId) ?? new Set<number>()
   const history: object[] = []
   for (const { attributeId, localeId = NO_LOCALE, value } of changes) {
     const a = model.attributes.get(attributeId)

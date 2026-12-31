@@ -27,6 +27,16 @@ export const useAttributes = () => useQuery({
   }
 })
 
+/** Effacements de valeurs : relus toutes les 2 s tant que l'un d'eux est en cours. */
+export const usePurges = (enabled = true) => useQuery({
+  queryKey: ['purges'], enabled, queryFn: () => unwrap(api.GET('/purges')),
+  refetchInterval: (q) => (q.state.data?.some((p) => p.status === 'pending') ? 2000 : false)
+})
+
+/** Libellé d'un attribut ou d'un type dans la langue demandée, sinon dans une autre, sinon son code. */
+export const labelOf = (x: { code: string; labels: Record<string, string> }, locale = 'fr_FR') =>
+  x.labels[locale] ?? Object.values(x.labels)[0] ?? x.code
+
 export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: () => unwrap(api.GET('/categories')) })
 
 /** Libellé d'un nœud dans la langue de l'interface, à défaut son code. */
