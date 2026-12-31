@@ -8,6 +8,7 @@ import { Link } from 'react-router'
 import { api, raw, unwrap, type Schemas, type Value } from '../api/client'
 import { labelOf, useDocumentType, useDocumentTypes, useLocales } from '../api/model'
 import { AttributeEditor, toPatch, type Edits } from '../components/AttributeEditor'
+import { LinksEditor } from '../components/LinksEditor'
 import { useMe } from '../session'
 
 export type Asset = Schemas['Asset']
@@ -196,20 +197,22 @@ function MediaDetail({ code, onClose }: { code: string; onClose: () => void }) {
   const [folder, setFolder] = useState<string | null | undefined>(undefined)
   const [tags, setTags] = useState<string[] | null>(null)
   const [edits, setEdits] = useState<Edits>({})
+  const [links, setLinks] = useState<Record<string, string[]>>({})
   const [locale, setLocale] = useState<string | null>(null)
   useEffect(() => { if (!locale && locales[0]) setLocale(locales[0].code) }, [locales])
   const a = detail.data
   const currentType = type === undefined ? a?.type ?? null : type
   const typeDetail = useDocumentType(currentType)
-  const changed = name !== null || type !== undefined || folder !== undefined || tags !== null || Object.keys(edits).length > 0
+  const changed = name !== null || type !== undefined || folder !== undefined || tags !== null || Object.keys(edits).length > 0 || Object.keys(links).length > 0
   const save = useMutation({
     mutationFn: () => unwrap(api.PATCH('/media/{code}', { params: { path: { code } }, body: {
       ...(name !== null ? { name } : {}), ...(type !== undefined ? { type } : {}), ...(folder !== undefined ? { folder } : {}), ...(tags ? { tags } : {}),
-      ...(Object.keys(edits).length && typeDetail.data ? toPatch(typeDetail.data.attributes, edits) : {})
+      ...(Object.keys(edits).length && typeDetail.data ? toPatch(typeDetail.data.attributes, edits) : {}),
+      ...(Object.keys(links).length ? { links } : {})
     } })),
     onSuccess: () => {
       for (const key of ['media', 'media-detail', 'media-folders']) queries.invalidateQueries({ queryKey: [key] })
-      setName(null); setType(undefined); setFolder(undefined); setTags(null); setEdits({})
+      setName(null); setType(undefined); setFolder(undefined); setTags(null); setEdits({}); setLinks({})
       notifications.show({ color: 'green', message: 'Média enregistré' })
     },
     onError: fail
@@ -232,7 +235,7 @@ function MediaDetail({ code, onClose }: { code: string; onClose: () => void }) {
             <Select label="Type de média" placeholder="Sans type" clearable disabled={readOnly} value={currentType}
               description={type !== undefined && a.type ? 'Les valeurs des attributs que le nouveau type ne porte pas seront retirées.' : undefined}
               data={types.filter((t) => t.kind === 'asset').map((t) => ({ value: t.code, label: labelOf(t) }))}
-              onChange={(v) => { setType(v); setEdits({}) }} />
+              onChange={(v) => { setType(v); setEdits({}); setLinks({}) }} />
             <Select label="Nœud de l'arbre des médias" placeholder="Non rangé" clearable searchable disabled={readOnly}
               value={folder === undefined ? a.folder : folder} onChange={setFolder}
               data={(folders.data ?? []).map((f) => ({ value: f.code, label: f.path }))} />
@@ -254,6 +257,13 @@ function MediaDetail({ code, onClose }: { code: string; onClose: () => void }) {
               <AttributeEditor attributes={typeDetail.data.attributes} groups={typeDetail.data.groups} locale={locale} readOnly={readOnly}
                 stored={type === undefined ? { values: a.values, translations: a.translations } : { values: {}, translations: {} }}
                 edits={edits} onEdit={(key: string, v: Value | null) => setEdits({ ...edits, [key]: v })} />
+            </Stack>
+          )}
+          {currentType && typeDetail.data && typeDetail.data.linkTypes.length > 0 && (
+            <Stack gap="xs">
+              <Text fw={600} size="sm">Liens</Text>
+              <LinksEditor linkTypes={typeDetail.data.linkTypes} locale={locale ?? ''} readOnly={readOnly} edits={links}
+                stored={type === undefined ? a.links : {}} onChange={(lt, codes) => setLinks({ ...links, [lt]: codes })} />
             </Stack>
           )}
           <Table>

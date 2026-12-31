@@ -140,6 +140,7 @@ export const MediaList = z.strictObject({
 export const MediaPatch = z.strictObject({
   name: z.string().max(255).nullable().optional(), type: z.string().nullable().optional().describe('les valeurs des attributs que le nouveau type ne porte pas sont retirées'),
   folder: z.string().nullable().optional(), tags: z.array(z.string().max(100)).max(100).optional().describe('remplace les étiquettes saisies (les automatiques restent)'),
+  links: links.optional().describe('par type de lien du type de média : une liste remplace celle du type'),
   ...values
 })
 export const FolderCreate = z.strictObject({
@@ -174,11 +175,11 @@ export const Page = z.strictObject({
 })
 
 export const ImportUpload = z.strictObject({
-  kind: z.enum(['products', 'categories', 'options']).default('products'),
+  kind: z.enum(['products', 'categories', 'options', 'media']).default('products'),
   name: z.string().regex(/\.(csv|txt|xlsx)$/i, 'nom de fichier en .csv ou .xlsx attendu')
 })
 export const Target = z.union([
-  z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'attribute', 'ignore']) }),
+  z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'attribute', 'url', 'file_name', 'name', 'folder', 'tags', 'ignore']) }),
   z.strictObject({ field: z.enum(['label', 'description']), locale: z.string() }).describe('libellé (arborescence, listes) ou description (listes) traduits'),
   z.strictObject({ attribute: z.string(), locale: z.string().optional() }),
   z.strictObject({ link: z.string() }).describe('type de lien : codes liés séparés par « | »')
@@ -259,7 +260,7 @@ export const Export = z.object({
 const RowError = z.object({ line: z.number().int(), column: z.string().optional(), code: z.string().optional(), message: z.string() })
 const Counts = z.object({ rows: z.number().int(), created: z.number().int(), updated: z.number().int(), unchanged: z.number().int(), failed: z.number().int() })
 export const Import = z.object({
-  id: z.number().int(), kind: z.enum(['products', 'categories', 'options']), fileName: z.string(), format: z.enum(['csv', 'xlsx']),
+  id: z.number().int(), kind: z.enum(['products', 'categories', 'options', 'media']), fileName: z.string(), format: z.enum(['csv', 'xlsx']),
   status: z.enum(['draft', 'queued', 'running', 'done', 'failed']), dryRun: z.boolean(),
   analysis: z.object({
     header: z.array(z.string()), separator: z.string().optional(), encoding: z.string().optional(),
@@ -297,6 +298,7 @@ export const Asset = z.object({
 export const Folder = z.object({ code: z.string(), parent: z.string().nullable(), path: z.string(), position: z.number().int(), labels: Labels, media: z.number().int() })
 export const AssetDetail = Asset.extend({
   values: z.record(z.string(), Value), translations: z.record(z.string(), z.record(z.string(), Value)),
+  links: z.record(z.string(), z.array(z.string())).describe('liens par type de lien du type de média'),
   usedBy: z.object({ total: z.number().int(), products: z.array(z.object({ product: z.string(), link: z.string() })) })
 })
 export const AssetPage = z.object({ items: z.array(Asset), next: z.string().nullable() })

@@ -530,7 +530,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
   if (type.error) return <Alert color="red">{type.error.message}</Alert>
   if (!type.data) return null
   const isValueType = type.data.kind === 'value'
-  // Un type de média porte des attributs et des groupes, pas (encore) de liens ni de complétudes.
+  // Un type de média porte des attributs, des groupes et des liens, pas de complétudes.
   const isAssetType = type.data.kind === 'asset'
   return (
     <Card withBorder>
@@ -552,7 +552,7 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           <Tabs.List>
             {!isValueType && <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>}
             {!isValueType && <Tabs.Tab value="groups">Groupes ({groups.length})</Tabs.Tab>}
-            {!isAssetType && <Tabs.Tab value="links">Liens ({linkTypes.length})</Tabs.Tab>}
+            <Tabs.Tab value="links">Liens ({linkTypes.length})</Tabs.Tab>
             {!isValueType && !isAssetType && <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>}
           </Tabs.List>
           <Tabs.Panel value="attributes" pt="md">

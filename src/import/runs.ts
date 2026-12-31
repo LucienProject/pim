@@ -7,6 +7,7 @@ import { ConflictError, InvalidError, NotFoundError } from '../errors.ts'
 import { kickIndexing } from '../indexer.ts'
 import { loadModel } from '../model.ts'
 import { importCategories } from './categories.ts'
+import { importMedia } from './media.ts'
 import { importOptions } from './options.ts'
 import { checkMapping, checkOptions, loadOptionLabels, proposeMapping, type Kind, type Mapping, type Options } from './mapping.ts'
 import { parseRow, plan, writeBatch, type Outcome, type Parsed, type RowError } from './products.ts'
@@ -132,6 +133,7 @@ export async function executeImport(t: Tenant, id: number): Promise<Counts | nul
     const rows: AsyncIterable<Row> = { [Symbol.asyncIterator]: () => sheet.rows }
     if (r.kind === 'products') await products(t, r, sheet.header, rows, report)
     else if (r.kind === 'options') await valueLists(t, r, sheet.header, rows, report)
+    else if (r.kind === 'media') await importMedia(t, r, sheet.header, rows, report)
     else await categories(t, r, sheet.header, rows, report)
     await report.finish('done')
   } catch (e) {

@@ -15,9 +15,10 @@ export default defineConfig({
       env: { PORT: '3999', PIM_PREFIX: 'pimweb', PIM_EXPORTS: 'e2e/.state/exports', PIM_IMPORTS: 'e2e/.state/imports', PIM_MEDIA: 'e2e/.state/media' }
     },
     {
-      // Worker : exports, imports et effacements. Il n'écoute aucun port : rien à attendre.
+      // Worker : exports, imports et effacements. Il n'écoute aucun port : rien à attendre. L'import des médias télécharge
+      // ici depuis un serveur local du parcours : adresses internes permises pour ces essais seulement.
       command: 'node ../src/cli.ts worker',
-      env: { PIM_PREFIX: 'pimweb', PIM_EXPORTS: 'e2e/.state/exports', PIM_IMPORTS: 'e2e/.state/imports', PIM_MEDIA: 'e2e/.state/media' }
+      env: { PIM_PREFIX: 'pimweb', PIM_EXPORTS: 'e2e/.state/exports', PIM_IMPORTS: 'e2e/.state/imports', PIM_MEDIA: 'e2e/.state/media', PIM_IMPORT_PRIVATE_URLS: '1' }
     },
     { command: 'npx vite preview --port 4999 --strictPort --host 127.0.0.1', url: 'http://127.0.0.1:4999', env: { PIM_API: API } }
   ]

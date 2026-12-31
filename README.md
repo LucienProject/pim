@@ -284,6 +284,11 @@ Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](
   des valeurs (`values`, `translations` de `PATCH /v1/media/:code`), contrôlées comme celles d'une fiche.
   Changer de type retire les valeurs des attributs que le nouveau type ne porte pas ; un attribut retiré du
   type quitte ses médias en arrière-plan.
+- **Liens portés par les médias** (migration 0016), comme dans l'ancien PIM : un type de média définit des types
+  de lien, vers des médias ou des produits ; un média porte les liens de son type (`links` de `GET/PATCH
+  /v1/media/:code`), avec les contrôles des fiches (cibles, nombre, doublons, pas de lien vers soi-même). Un
+  changement de type retire les liens de l'ancien type ; un média ou un produit supprimé quitte les liens.
+  Dans l'export d'un canal, `medias.csv` porte une colonne `link[<type>]` par type de lien des types de média.
 - **Arbre des médias** (`/v1/media-folders`), comme le catalogue des médias de l'ancien PIM : un arbre
   distinct de l'arborescence des produits. Un média occupe au plus un nœud (`?folder=` à l'envoi, `folder`
   ensuite) ; un nœud qui range des médias ou des sous-nœuds ne se supprime pas ; les boucles sont refusées.
@@ -433,6 +438,17 @@ curl -X POST -H "Authorization: Bearer pim_…" -H "Content-Type: text/csv" \
 - **Type définitif** : un fichier ne peut pas changer le type d'un produit existant.
 - **Arborescence** : fichier lu en entier (50 000 lignes au plus) et trié, parents avant enfants. Les
   boucles et les parents inconnus sont signalés ; chaque ligne a son point de sauvegarde.
+- **Médias** (`kind=media`), comme le modèle « asset » de l'ancien PIM : une ligne par média, colonnes `code`,
+  `url` (le fichier, téléchargé), `file_name`, `name`, `type`, `folder`, `tags` (séparées par `|`), attributs
+  (`credit`, `alt[fr_FR]`) et `link[<type>]`. Les noms de l'ancien PIM (`media_code`, `media_name`,
+  `original_filename`, `media_classification_code`) sont reconnus. Un média absent est créé (URL
+  obligatoire) ; un média existant est mis à jour, et son fichier remplacé seulement s'il diffère (empreinte),
+  vignettes refaites par le worker. Une ligne à la fois, chacune dans sa transaction ; le fichier est posé en
+  dernier, une ligne refusée ne touche pas au fichier en place. Téléchargement en http(s) seulement, 2 Gio et 5
+  minutes au plus ; les adresses du réseau interne sont refusées, redirections comprises
+  ([src/download.ts](src/download.ts) ; `PIM_IMPORT_PRIVATE_URLS=1` les autorise pour des essais). « Vérifier »
+  contrôle les lignes sans télécharger. Mesuré : 1 000 images depuis un serveur local en 3,4 s, réimport à
+  l'identique en 1,8 s (chaque fichier est retéléchargé pour comparer son empreinte).
 - **Listes de valeurs** (`kind=options`), comme le modèle « predefined_value » de l'ancien PIM : une ligne
   par valeur, colonnes `attribute`, `code`, `label[<langue>]`, `description[<langue>]` et `link[<type>]`
   (types de lien du type de valeur de la liste). Les noms de colonnes de l'ancien PIM (`attribute_code`,
@@ -567,8 +583,9 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
 - Modèle enrichi : la fiche charge la liste
   de chaque attribut affiché (une requête par liste).
-- Médias et liens : les médias ne portent pas de liens, n'ont pas de complétude, et ne s'importent pas par
-  fichier ; la recherche ne filtre pas sur leurs valeurs d'attributs ; les liens des nœuds et
+- Médias et liens : les médias n'ont pas de complétude ; la recherche ne filtre pas sur leurs valeurs
+  d'attributs ; l'import des médias télécharge une ligne à la fois, et il n'y a pas d'export des médias au
+  format de leur import ; les liens des nœuds et
   des valeurs de liste n'ont pas d'historique ; à l'import, un produit lié doit exister ou figurer dans le même
   lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
   type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).

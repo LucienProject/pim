@@ -292,7 +292,7 @@ async function writeZip(
     const type = model.types.get(id)!
     add(`${type.kind === 'variant' ? 'variantes' : 'produits'}_${type.code}.${format}`, () => productFile(c, runId, id, model, attributes, selection.locales, format))
   }
-  add('medias.csv', () => mediaFile(c, runId))
+  add('medias.csv', () => mediaFile(c, runId, model))
   // Libellés, descriptions et liens des valeurs des listes exportées : les fichiers produits n'en portent que les codes.
   if (lists.size) {
     const query = async <T,>(sql: string, params: unknown[]) => (await c.query(sql, params)).rows as T[]
@@ -304,15 +304,23 @@ async function writeZip(
 }
 
 /** Médias liés aux produits exportés : leur description (les fichiers se téléchargent par l'API). */
-async function* mediaFile(c: pg.ClientBase, runId: number): AsyncGenerator<string> {
-  yield BOM + csvLine(['code', 'name', 'file_name', 'mime_type', 'size', 'checksum', 'width', 'height', 'folder', 'type', 'tags'])
+async function* mediaFile(c: pg.ClientBase, runId: number, model: Model): AsyncGenerator<string> {
+  // Liens portés par les médias : une colonne par type de lien des types de média.
+  const linkTypes = [...new Set([...model.linkTypes.values()].filter((l) => model.types.get(l.typeId)?.kind === 'asset').map((l) => l.code))]
+  yield BOM + csvLine(['code', 'name', 'file_name', 'mime_type', 'size', 'checksum', 'width', 'height', 'folder', 'type', 'tags', ...linkTypes.map((t) => `link[${t}]`)])
   const { rows } = await c.query(
     `SELECT a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height,
             (SELECT f.code FROM asset_folder f WHERE f.id = a.folder_id) AS folder, (SELECT d.code FROM document_type d WHERE d.id = a.document_type_id) AS type,
-            array(SELECT g.tag FROM asset_tag g WHERE g.asset_id = a.id ORDER BY g.tag) AS tags
+            array(SELECT g.tag FROM asset_tag g WHERE g.asset_id = a.id ORDER BY g.tag) AS tags,
+            coalesce((SELECT jsonb_object_agg(x.code, x.codes) FROM (
+              SELECT lt.code, array_agg(coalesce(p.code, t.code) ORDER BY l.position) AS codes FROM asset_link l JOIN link_type lt ON lt.id = l.link_type_id
+              LEFT JOIN product p ON p.id = l.target_product_id LEFT JOIN asset t ON t.id = l.target_asset_id
+              WHERE l.asset_id = a.id GROUP BY lt.code) x), '{}') AS links
      FROM asset a WHERE a.id IN (SELECT pl.target_asset_id FROM export_product ep JOIN product_link pl ON pl.product_id = ep.product_id WHERE ep.run_id = $1)
      ORDER BY a.code`, [runId])
-  for (const a of rows) yield csvLine([a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height, a.folder, a.type, a.tags])
+  for (const a of rows) {
+    yield csvLine([a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum, a.width, a.height, a.folder, a.type, a.tags, ...linkTypes.map((t) => a.links[t])])
+  }
 }
 
 async function* treeFile(c: pg.ClientBase, runId: number, model: Model): AsyncGenerator<string> {

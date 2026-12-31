@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 
 const state = fileURLToPath(new URL('./.state', import.meta.url))
@@ -290,7 +292,7 @@ test('modèle enrichi : liste à choix multiple, groupe, complétude jusqu’à 
   await page.getByRole('tab', { name: /^Groupes/ }).click()
   const groupsPanel = page.getByRole('tabpanel', { name: /^Groupes/ })
   // Comme dans l'ancien PIM, un attribut se range dans un groupe de niveau 3 : Fiche › Détails › Composition.
-  for (const [code, label] of [['fiche', 'Fiche'], ['details', 'Détails'], ['composition', 'Composition']]) {
+  for (const [code, label] of [['fiche', 'Fiche'], ['details', 'Détails'], ['composition', 'Composition']] as const) {
     await groupsPanel.getByLabel('Nouveau groupe (code)').fill(code)
     await groupsPanel.getByLabel('Libellé (fr_FR)').fill(label)
     await groupsPanel.getByRole('button', { name: 'Ajouter' }).click()
@@ -578,5 +580,46 @@ test('médias : un nœud de l’arbre des médias, un fichier rangé dedans, son
     await api(page, 'DELETE', '/media-folders/e2e_campagne')
     await api(page, 'DELETE', '/document-types/visuel_e2e')
     await api(page, 'DELETE', '/attributes/credit_e2e')
+  }
+})
+
+test('import des médias : un fichier CSV d’URL, les médias téléchargés, rangés et liés', async ({ page }) => {
+  // Un serveur de fichiers local, d'où le worker télécharge.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const server = createServer((req, res) => {
+    if (req.url !== '/catalogue/ambiance.png') { res.writeHead(404); return res.end() }
+    res.writeHead(200, { 'content-type': 'image/png' })
+    res.end(png)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  expect((await api(page, 'POST', '/document-types', { code: 'ambiance_e2e', kind: 'asset', labels: { fr_FR: 'Ambiance' },
+    linkTypes: [{ code: 'produits_e2e', target: 'product' }] })).status()).toBe(201)
+  expect((await api(page, 'POST', '/media-folders', { code: 'e2e_import' })).status()).toBe(201)
+  try {
+    await login(page)
+    await page.getByRole('link', { name: 'Imports' }).click()
+    await page.getByRole('main').locator('label').filter({ hasText: /^Médias$/ }).click()
+    const file = `${state}/medias-e2e.csv`
+    writeFileSync(file, `code,url,name,type,folder,tags,link[produits_e2e]\r\nambiance-e2e,${base}/catalogue/ambiance.png,Ambiance été,ambiance_e2e,e2e_import,été|plage,SKU-00000005\r\n` +
+      `perdu-e2e,${base}/catalogue/perdu.png,,,,,\r\n`)
+    await page.locator('input[type=file]').setInputFiles(file)
+    await expect(page.getByRole('heading', { name: 'medias-e2e.csv' })).toBeVisible()
+    await expect(page.getByText('Médias · CSV')).toBeVisible()
+    await page.getByRole('button', { name: 'Importer', exact: true }).click()
+    await expect(page.getByText('réponse HTTP 404')).toBeVisible()
+    await shot(page, '24-import-medias')
+
+    const a = await (await api(page, 'GET', '/media/ambiance-e2e')).json()
+    expect([a.name, a.type, a.folder, a.tags, a.links]).toEqual(['Ambiance été', 'ambiance_e2e', 'e2e_import', ['été', 'plage'], { produits_e2e: ['SKU-00000005'] }])
+    // La fiche du média montre ses liens.
+    await page.getByRole('link', { name: 'Médias' }).first().click()
+    await page.getByLabel('Média ambiance-e2e', { exact: true }).click()
+    await expect(page.getByRole('dialog').getByRole('link', { name: 'SKU-00000005' })).toBeVisible()
+  } finally {
+    server.close()
+    await api(page, 'DELETE', '/media/ambiance-e2e')
+    await api(page, 'DELETE', '/media-folders/e2e_import')
+    await api(page, 'DELETE', '/document-types/ambiance_e2e')
   }
 })

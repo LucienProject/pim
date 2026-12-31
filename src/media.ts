@@ -10,14 +10,15 @@ import sharp from 'sharp'
 import { withTenant, type Tenant } from './db.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
 import { loadModel, type Model, type Value } from './model.ts'
-import { toChanges, toCodes, VALUES, writeValues, type ValuesInput } from './products.ts'
+import { groupLinks, LINKS, readLinks, writeLinks, type LinksInput } from './links.ts'
+import { toChanges, toCodes, VALUES, writeValues, type Change, type ValuesInput } from './products.ts'
 
 const MEDIA_DIR = resolve(process.env.PIM_MEDIA ?? 'media')
 export const THUMBNAILS = { small: 200, medium: 800 } as const
 export type ThumbnailSize = keyof typeof THUMBNAILS
-const CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,149}$/
+export const CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,149}$/
 /** Formats dont sharp sait tirer une vignette. */
-const IMAGES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/tiff', 'image/avif', 'image/svg+xml'])
+export const IMAGES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/tiff', 'image/avif', 'image/svg+xml'])
 
 type Tag = { tag: string; source: 'manual' | 'auto'; confidence: number | null }
 type AssetRow = {
@@ -35,7 +36,7 @@ export type AssetView = {
   tags: string[]; autoTags: { tag: string; confidence: number | null }[]
 }
 
-const dirOf = (t: Tenant, code: string) => resolve(MEDIA_DIR, t.code, code)
+export const dirOf = (t: Tenant, code: string) => resolve(MEDIA_DIR, t.code, code)
 export const originalPath = (t: Tenant, a: { code: string; file_name: string }) => resolve(dirOf(t, a.code), `original${extname(a.file_name).toLowerCase()}`)
 export const thumbnailPath = (t: Tenant, code: string, size: ThumbnailSize) => resolve(dirOf(t, code), `${size}.webp`)
 
@@ -57,7 +58,7 @@ const VIEW = `a.id, a.code, a.name, a.file_name, a.mime_type, a.size, a.checksum
             FROM asset_tag g WHERE g.asset_id = a.id), '[]') AS tags`
 
 /** Type réel du fichier, d'après ses premiers octets ; à défaut, d'après son extension. */
-async function sniff(path: string, fileName: string): Promise<string> {
+export async function sniff(path: string, fileName: string): Promise<string> {
   const handle = await open(path, 'r')
   const head = Buffer.alloc(512)
   try { await handle.read(head, 0, 512, 0) } finally { await handle.close() }
@@ -78,7 +79,7 @@ async function sniff(path: string, fileName: string): Promise<string> {
   return byExtension[extname(fileName).toLowerCase()] ?? 'application/octet-stream'
 }
 
-async function checksumOf(path: string): Promise<{ checksum: string; size: number }> {
+export async function checksumOf(path: string): Promise<{ checksum: string; size: number }> {
   const hash = createHash('sha256')
   let size = 0
   for await (const chunk of createReadStream(path)) { hash.update(chunk); size += chunk.length }
@@ -212,43 +213,77 @@ export async function getAsset(t: Tenant, code: string) {
       'SELECT locale_id, values FROM asset_values WHERE asset_id = $1', [a.id])
     return {
       ...assetView(a), ...toCodes(model, values, model.typeAttributes.get(a.document_type_id ?? -1) ?? new Set()),
+      links: groupLinks(model, await readLinks(c, LINKS.asset, a.id)).links,
       usedBy: { total: rows[0]?.n ?? 0, products: rows.map((r) => ({ product: r.code, link: r.link })) }
     }
   })
 }
 
 /** Ce qui se modifie sur un média ; tags remplace les étiquettes saisies (les automatiques restent). */
-export type AssetPatch = ValuesInput & { name?: string | null; type?: string | null; folder?: string | null; tags?: string[] }
+export type AssetPatch = ValuesInput & { name?: string | null; type?: string | null; folder?: string | null; tags?: string[]; links?: LinksInput }
 
 export async function patchAsset(t: Tenant, code: string, patch: AssetPatch): Promise<AssetView> {
   await withTenant(t, async (c) => {
     const model = await loadModel(c)
-    const { rows: [a] } = await c.query<{ id: number; document_type_id: number | null }>('SELECT id, document_type_id FROM asset WHERE code = $1 FOR UPDATE', [code])
+    const a = await lockAsset(c, code)
     if (!a) throw new NotFoundError(`média « ${code} » introuvable`)
-    const type = patch.type === undefined ? a.document_type_id : patch.type === null ? null : assetTypeOf(model, patch.type)
-    if (patch.name !== undefined) await c.query('UPDATE asset SET name = $2 WHERE id = $1', [a.id, patch.name?.trim() || null])
-    if (patch.folder !== undefined) await c.query('UPDATE asset SET folder_id = $2 WHERE id = $1', [a.id, patch.folder === null ? null : await folderId(c, patch.folder)])
-    if (type !== a.document_type_id) {
-      await c.query('UPDATE asset SET document_type_id = $2 WHERE id = $1', [a.id, type])
-      // Les valeurs des attributs que le nouveau type ne porte pas sont retirées.
-      await c.query(
-        `UPDATE asset_values SET values = coalesce((SELECT jsonb_object_agg(k, v) FROM jsonb_each(values) e(k, v) WHERE k::int = ANY($2)), '{}')
-         WHERE asset_id = $1`, [a.id, [...(model.typeAttributes.get(type ?? -1) ?? [])]])
-    }
-    const changes = toChanges(model, patch)
-    if (changes.length) {
-      if (type === null) throw new InvalidError('un média sans type ne porte pas d\'attributs : choisissez d\'abord son type')
-      await writeValues(c, model, VALUES.asset, a.id, type, changes)
-    }
-    if (patch.tags) {
-      const tags = [...new Set(patch.tags.map(normalizeTag))]
-      if (tags.length > 100) throw new InvalidError('100 étiquettes au plus')
-      await c.query(`DELETE FROM asset_tag WHERE asset_id = $1 AND (source = 'manual' OR tag = ANY($2))`, [a.id, tags])
-      await c.query(`INSERT INTO asset_tag (asset_id, tag) SELECT $1, unnest($2::text[])`, [a.id, tags])
-    }
+    await applyAssetChanges(c, model, a, patch)
     await c.query('UPDATE asset SET updated_at = now() WHERE id = $1', [a.id])
   })
   return assetView(await findAsset(t, code))
+}
+
+export type LockedAsset = { id: number; code: string; name: string | null; folder_id: number | null; document_type_id: number | null; checksum: string; file_name: string }
+export async function lockAsset(c: pg.ClientBase, code: string): Promise<LockedAsset | undefined> {
+  return (await c.query<LockedAsset>('SELECT id, code, name, folder_id, document_type_id, checksum, file_name FROM asset WHERE code = $1 FOR UPDATE', [code])).rows[0]
+}
+
+/**
+ * Applique une modification à un média verrouillé (API et import) ; rend vrai si quelque chose a changé.
+ * `changes` (import) remplace values et translations : des valeurs déjà lues par identifiant d'attribut.
+ */
+export async function applyAssetChanges(c: pg.ClientBase, model: Model, a: LockedAsset, patch: AssetPatch & { changes?: Change[] }): Promise<boolean> {
+  let changed = false
+  const type = patch.type === undefined ? a.document_type_id : patch.type === null ? null : assetTypeOf(model, patch.type)
+  if (patch.name !== undefined && (patch.name?.trim() || null) !== a.name) {
+    await c.query('UPDATE asset SET name = $2 WHERE id = $1', [a.id, patch.name?.trim() || null])
+    changed = true
+  }
+  if (patch.folder !== undefined) {
+    const folder = patch.folder === null ? null : await folderId(c, patch.folder)
+    if (folder !== a.folder_id) {
+      await c.query('UPDATE asset SET folder_id = $2 WHERE id = $1', [a.id, folder])
+      changed = true
+    }
+  }
+  if (type !== a.document_type_id) {
+    await c.query('UPDATE asset SET document_type_id = $2 WHERE id = $1', [a.id, type])
+    // Les valeurs des attributs que le nouveau type ne porte pas sont retirées.
+    await c.query(
+      `UPDATE asset_values SET values = coalesce((SELECT jsonb_object_agg(k, v) FROM jsonb_each(values) e(k, v) WHERE k::int = ANY($2)), '{}')
+       WHERE asset_id = $1`, [a.id, [...(model.typeAttributes.get(type ?? -1) ?? [])]])
+    // Et les liens des types de lien de l'ancien type.
+    await c.query('DELETE FROM asset_link l USING link_type t WHERE l.link_type_id = t.id AND l.asset_id = $1 AND t.document_type_id IS DISTINCT FROM $2', [a.id, type])
+    changed = true
+  }
+  const changes = patch.changes ?? toChanges(model, patch)
+  if (changes.length) {
+    if (type === null) throw new InvalidError('un média sans type ne porte pas d\'attributs : choisissez d\'abord son type')
+    const history = await writeValues(c, model, VALUES.asset, a.id, type, changes)
+    if (history.some((h) => JSON.stringify((h as { before: unknown }).before ?? null) !== JSON.stringify((h as { after: unknown }).after ?? null))) changed = true
+  }
+  if (patch.links && (await writeLinks(c, model, LINKS.asset, { id: a.id, typeId: type, assetCode: a.code }, patch.links)).length) changed = true
+  if (patch.tags) {
+    const tags = [...new Set(patch.tags.map(normalizeTag))]
+    if (tags.length > 100) throw new InvalidError('100 étiquettes au plus')
+    const { rows } = await c.query<{ tag: string }>(`SELECT tag FROM asset_tag WHERE asset_id = $1 AND source = 'manual' ORDER BY tag`, [a.id])
+    if (JSON.stringify(rows.map((r) => r.tag)) !== JSON.stringify([...tags].sort())) {
+      await c.query(`DELETE FROM asset_tag WHERE asset_id = $1 AND (source = 'manual' OR tag = ANY($2))`, [a.id, tags])
+      await c.query(`INSERT INTO asset_tag (asset_id, tag) SELECT $1, unnest($2::text[])`, [a.id, tags])
+      changed = true
+    }
+  }
+  return changed
 }
 
 /** Une étiquette : en minuscules, espaces réduits, 100 caractères au plus. */
@@ -332,4 +367,45 @@ export async function unlinkTargets(c: pg.ClientBase, column: 'target_asset_id' 
     [versions.map((v) => v.id), versions.map((v) => v.version), versions.map(() => author), versions.map(() => JSON.stringify([{ unlinked: why }]))])
   await c.query('INSERT INTO outbox (product_id) SELECT unnest($1::bigint[])', [products])
   return products.length
+}
+
+// ---- Fichiers, pour l'import ----
+
+export type FileInfo = { fileName: string; mime: string; checksum: string; size: number }
+
+/** Type réel, empreinte et taille d'un fichier reçu. */
+export async function inspectFile(source: string, fileName: string): Promise<FileInfo> {
+  const name = fileName.trim().slice(0, 255)
+  if (!name) throw new InvalidError('nom de fichier manquant')
+  const { checksum, size } = await checksumOf(source)
+  if (!size) throw new InvalidError('fichier vide')
+  return { fileName: name, mime: await sniff(source, name), checksum, size }
+}
+
+/** Nouveau média (ligne seulement) ; le fichier est posé ensuite par placeFile, dans la même transaction. */
+export async function insertAssetRow(c: pg.ClientBase, code: string, f: FileInfo): Promise<LockedAsset> {
+  if (!CODE.test(code)) throw new InvalidError(`code de média « ${code} » invalide : lettres, chiffres, _ . -`)
+  await c.query(`INSERT INTO asset (code, file_name, mime_type, size, checksum, status) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [code, f.fileName, f.mime, f.size, f.checksum, IMAGES.has(f.mime) ? 'processing' : 'ready'])
+  return (await lockAsset(c, code))!
+}
+
+/** Nouveau fichier d'un média existant : description remise à jour, vignettes à refaire. */
+export async function replaceAssetRow(c: pg.ClientBase, a: LockedAsset, f: FileInfo) {
+  await c.query(
+    `UPDATE asset SET file_name = $2, mime_type = $3, size = $4, checksum = $5, width = NULL, height = NULL, error = NULL, status = $6, updated_at = now()
+     WHERE id = $1`, [a.id, f.fileName, f.mime, f.size, f.checksum, IMAGES.has(f.mime) ? 'processing' : 'ready'])
+}
+
+/** Pose le fichier d'un média à sa place, en remplaçant l'ancien et ses vignettes. */
+export async function placeFile(t: Tenant, code: string, source: string, fileName: string) {
+  const dir = dirOf(t, code)
+  await rm(dir, { recursive: true, force: true })
+  await mkdir(dir, { recursive: true })
+  const target = originalPath(t, { code, file_name: fileName })
+  await rename(source, target).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EXDEV') throw e
+    await copyFile(source, target)
+    await rm(source, { force: true })
+  })
 }

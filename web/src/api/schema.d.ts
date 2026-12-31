@@ -1429,6 +1429,10 @@ export interface components {
                     [key: string]: components["schemas"]["Value"];
                 };
             };
+            /** @description liens par type de lien du type de média */
+            links: {
+                [key: string]: string[];
+            };
             usedBy: {
                 total: number;
                 products: {
@@ -1592,7 +1596,7 @@ export interface components {
         Import: {
             id: number;
             /** @enum {string} */
-            kind: "products" | "categories" | "options";
+            kind: "products" | "categories" | "options" | "media";
             fileName: string;
             /** @enum {string} */
             format: "csv" | "xlsx";
@@ -1675,7 +1679,7 @@ export interface components {
         };
         ImportTarget: {
             /** @enum {string} */
-            field: "code" | "type" | "category" | "parent" | "position" | "active" | "attribute" | "ignore";
+            field: "code" | "type" | "category" | "parent" | "position" | "active" | "attribute" | "url" | "file_name" | "name" | "folder" | "tags" | "ignore";
         } | {
             /** @enum {string} */
             field: "label" | "description";
@@ -1855,6 +1859,10 @@ export interface components {
             folder?: string | null;
             /** @description remplace les étiquettes saisies (les automatiques restent) */
             tags?: string[];
+            /** @description par type de lien du type de média : une liste remplace celle du type */
+            links?: {
+                [key: string]: string[];
+            };
             values?: {
                 [key: string]: components["schemas"]["Value"] | null;
             };
@@ -5721,7 +5729,7 @@ export interface operations {
     postImports: {
         parameters: {
             query: {
-                kind?: "products" | "categories" | "options";
+                kind?: "products" | "categories" | "options" | "media";
                 name: string;
             };
             header?: never;

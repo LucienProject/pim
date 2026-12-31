@@ -11,9 +11,11 @@ type Options = NonNullable<Import['options']>
 const FIELDS: Record<Import['kind'], [string, string][]> = {
   products: [['code', 'Code produit'], ['type', 'Type'], ['category', 'Nœud interne'], ['parent', 'Produit parent (variantes)'], ['active', 'Active (variantes)']],
   categories: [['code', 'Code du nœud'], ['parent', 'Parent'], ['position', 'Position'], ['active', 'Actif'], ['type', 'Type du nœud'], ['label', 'Libellé']],
-  options: [['attribute', 'Attribut (liste)'], ['code', 'Code de la valeur'], ['label', 'Libellé'], ['description', 'Description']]
+  options: [['attribute', 'Attribut (liste)'], ['code', 'Code de la valeur'], ['label', 'Libellé'], ['description', 'Description']],
+  media: [['code', 'Code du média'], ['url', 'URL du fichier'], ['file_name', 'Nom du fichier'], ['name', 'Nom affiché'], ['type', 'Type de média'],
+    ['folder', "Nœud de l'arbre des médias"], ['tags', 'Étiquettes (séparées par « | »)']]
 }
-export const KIND_NAMES: Record<Import['kind'], string> = { products: 'Produits', categories: 'Arborescence', options: 'Listes de valeurs' }
+export const KIND_NAMES: Record<Import['kind'], string> = { products: 'Produits', categories: 'Arborescence', options: 'Listes de valeurs', media: 'Médias' }
 
 /** Cible d'une colonne, décomposée pour l'écran : quoi (champ ou attribut) et, si besoin, la langue. */
 const what = (t: ImportTarget) => ('link' in t ? `link:${t.link}` : 'attribute' in t ? `attr:${t.attribute}` : t.field)
@@ -36,7 +38,7 @@ export function ImportDetail() {
 
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
   // Types de lien des types de produit et de variante (ou de nœud, selon l'import) : cibles possibles d'une colonne link[…].
-  const wanted = { products: ['product', 'variant'], categories: ['category'], options: ['value'] }[run.data?.kind ?? 'products']
+  const wanted = { products: ['product', 'variant'], categories: ['category'], options: ['value'], media: ['asset'] }[run.data?.kind ?? 'products']
   const kindTypes = types.filter((x) => wanted.includes(x.kind))
   const details = useQueries({ queries: kindTypes.map((x) => ({
     queryKey: ['document-type', x.code], staleTime: 5 * 60_000,

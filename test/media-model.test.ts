@@ -66,7 +66,7 @@ async function ready(code: string) {
   assert.fail('vignettes jamais prêtes')
 }
 
-test('types de média : des attributs et des groupes, rien d’autre', async () => {
+test('types de média : des attributs et des groupes, ni complétudes ni variantes', async () => {
   const created = await call({ method: 'POST', url: '/document-types', body: {
     code: 'visuel', kind: 'asset', labels: { fr_FR: 'Visuel' }, groups: [{ code: 'infos' }, { code: 'legal', parent: 'infos' }, { code: 'droits', parent: 'legal' }],
     attributes: [{ code: 'credit', group: 'droits' }, 'alt', 'usage']
@@ -74,7 +74,7 @@ test('types de média : des attributs et des groupes, rien d’autre', async () 
   assert.equal(created.status, 201, JSON.stringify(created.body))
   assert.deepEqual(created.body.attributes.map((a: any) => [a.code, a.group]), [['credit', 'droits'], ['alt', null], ['usage', null]])
   assert.equal((await call({ method: 'POST', url: '/document-types', body: { code: 'fiche', kind: 'asset', attributes: ['pages'] } })).status, 201)
-  assert.equal((await call({ method: 'POST', url: '/document-types', body: { code: 'x', kind: 'asset', linkTypes: [{ code: 'l', target: 'asset' }] } })).status, 422)
+  assert.equal((await call({ method: 'POST', url: '/document-types', body: { code: 'x', kind: 'asset', variantType: 'visuel' } })).status, 422)
   assert.equal((await call({ method: 'PATCH', url: '/document-types/visuel', body: { completeness: [{ code: 'web', attributes: ['credit'] }] } })).status, 422)
   // Un type de média n'est ni un type de produit, ni une cible de lien produit.
   assert.equal((await call({ method: 'POST', url: '/products', body: { code: 'P', type: 'visuel' } })).status, 422)

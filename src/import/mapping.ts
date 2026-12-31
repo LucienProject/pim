@@ -5,8 +5,8 @@ import { MULTI_SEPARATOR } from '../exporter.ts'
 import { assertValue, type Attribute, type Model, type Value } from '../model.ts'
 import type { Cell } from './read.ts'
 
-export type Kind = 'products' | 'categories' | 'options'
-export type Field = 'code' | 'type' | 'category' | 'parent' | 'position' | 'active' | 'attribute' | 'ignore'
+export type Kind = 'products' | 'categories' | 'options' | 'media'
+export type Field = 'code' | 'type' | 'category' | 'parent' | 'position' | 'active' | 'attribute' | 'url' | 'file_name' | 'name' | 'folder' | 'tags' | 'ignore'
 /**
  * Cible d'une colonne : un champ, un libellé ou une description traduits (arborescence, listes de valeurs), un
  * attribut (traduit ou non), ou un type de lien (« link[visuels] » : codes liés, séparés par « | »).
@@ -31,10 +31,15 @@ const FIELDS: Record<Kind, Field[]> = {
   products: ['code', 'type', 'category', 'parent', 'active', 'ignore'],
   categories: ['code', 'parent', 'position', 'active', 'type', 'ignore'],
   // Une ligne par valeur : l'attribut liste, le code de la valeur.
-  options: ['attribute', 'code', 'ignore']
+  options: ['attribute', 'code', 'ignore'],
+  // Un média par ligne : son fichier (téléchargé depuis l'URL), son nom, son type, son nœud, ses étiquettes.
+  media: ['code', 'url', 'file_name', 'name', 'type', 'folder', 'tags', 'ignore']
 }
 /** Noms de colonnes de l'ancien PIM (modèle predefined_value), pour reprendre ses fichiers tels quels. */
-const ALIASES: Partial<Record<Kind, Record<string, Field>>> = { options: { attribute_code: 'attribute', value_code: 'code' } }
+const ALIASES: Partial<Record<Kind, Record<string, Field>>> = {
+  options: { attribute_code: 'attribute', value_code: 'code' },
+  media: { media_code: 'code', media_name: 'name', original_filename: 'file_name', media_classification_code: 'folder', media_url: 'url' }
+}
 /** « value_label-fr_FR » : libellé ou description traduits, à la manière de l'ancien PIM. */
 const LEGACY_TEXT = /^value_(label|description)-(.+)$/
 /** « name[fr_FR] » : colonne traduite, comme dans nos exports. */
@@ -77,7 +82,7 @@ export function proposeMapping(model: Model, kind: Kind, header: string[]): { ma
 /** Vérifie une correspondance saisie : colonnes du fichier, cibles existantes, colonne « code » unique et présente. */
 /** Codes des types de lien des types de produit, des types de nœud ou des types de valeur, selon l'import. */
 function linkCodes(model: Model, kind: Kind): Set<string> {
-  const wanted = { products: ['product', 'variant'], categories: ['category'], options: ['value'] }[kind]
+  const wanted = { products: ['product', 'variant'], categories: ['category'], options: ['value'], media: ['asset'] }[kind]
   return new Set([...model.linkTypes.values()].filter((l) => wanted.includes(model.types.get(l.typeId)?.kind ?? '')).map((l) => l.code))
 }
 

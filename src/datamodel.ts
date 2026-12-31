@@ -527,10 +527,10 @@ function assertLinksOnly(input: { attributes?: unknown[]; groups?: unknown[]; co
   }
 }
 
-/** Un type de média porte des attributs et des groupes ; pas encore de liens ni de complétudes. */
-function assertAssetType(input: { completeness?: unknown[]; linkTypes?: unknown[]; variantType?: string | null }) {
-  if (input.completeness?.length || input.linkTypes?.length || input.variantType) {
-    throw new InvalidError('un type de média porte des attributs et des groupes : ni liens, ni complétudes, ni variantes')
+/** Un type de média porte des attributs, des groupes et des types de lien ; pas de complétudes ni de variantes. */
+function assertAssetType(input: { completeness?: unknown[]; variantType?: string | null }) {
+  if (input.completeness?.length || input.variantType) {
+    throw new InvalidError('un type de média porte des attributs, des groupes et des liens : ni complétudes, ni variantes')
   }
 }
 

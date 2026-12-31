@@ -12,12 +12,13 @@ export type LinksInput = Record<string, string[]>
 export const LINKS = {
   product: { table: 'product_link', owner: 'product_id' },
   category: { table: 'category_link', owner: 'category_id' },
-  option: { table: 'option_link', owner: 'option_id' }
+  option: { table: 'option_link', owner: 'option_id' },
+  asset: { table: 'asset_link', owner: 'asset_id' }
 } as const
 export const LINK_TABLES = Object.values(LINKS).map((s) => s.table)
 export type LinkStore = (typeof LINKS)[keyof typeof LINKS]
 /** Propriétaire des liens : son identifiant, son type de document, et son code produit (lien vers soi-même). */
-export type LinkOwner = { id: number; typeId: number | null; productCode?: string }
+export type LinkOwner = { id: number; typeId: number | null; productCode?: string; assetCode?: string }
 
 type LinkRow = { link_type_id: number; code: string }
 
@@ -57,6 +58,7 @@ export async function writeLinks(c: pg.ClientBase, model: Model, store: LinkStor
     if (type.maxItems !== null && targets.length > type.maxItems) throw new InvalidError(`liens « ${code} » : ${type.maxItems} au plus`)
     let ids: number[]
     if (type.target === 'asset') {
+      if (owner.assetCode !== undefined && targets.includes(owner.assetCode)) throw new InvalidError(`liens « ${code} » : un média ne se lie pas à lui-même`)
       const { rows } = await c.query<{ id: number; code: string }>('SELECT id, code FROM asset WHERE code = ANY($1)', [targets])
       const byCode = new Map(rows.map((r) => [r.code, r.id]))
       const unknown = targets.filter((x) => !byCode.has(x))
