@@ -50,9 +50,12 @@ const BATCH = 1000
 export const MAX_NODE_PRODUCTS = 1000
 const NODES_PER_SEARCH = 25
 
+/** Séparateur des valeurs d'un choix multiple dans une cellule (export comme import). */
+export const MULTI_SEPARATOR = '|'
+
 export function csvCell(v: unknown): string {
   if (v === null || v === undefined) return ''
-  const s = String(v)
+  const s = Array.isArray(v) ? v.join(MULTI_SEPARATOR) : String(v)
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
 }
 const csvLine = (cells: unknown[]) => cells.map(csvCell).join(',') + '\r\n'

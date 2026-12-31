@@ -13,10 +13,23 @@
   "components": {
     "schemas": {
       "Value": {
-        "type": [
-          "string",
-          "number",
-          "boolean"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "choix multiple : codes de la liste"
+          }
         ]
       },
       "Filter": {
@@ -86,6 +99,37 @@
               "category"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "completeness": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "locale": {
+                "type": "string"
+              },
+              "min": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "max": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "completeness",
+              "type",
+              "locale"
+            ],
+            "additionalProperties": false,
+            "description": "taux d’une complétude du type, en pourcentage, dans une langue"
           },
           {
             "type": "object",
@@ -239,6 +283,39 @@
                 "$ref": "#/components/schemas/Value"
               }
             }
+          },
+          "completeness": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "missing": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "percent",
+                  "missing"
+                ]
+              }
+            },
+            "description": "par complétude puis par langue : pourcentage rempli et attributs manquants"
           }
         },
         "required": [
@@ -249,7 +326,8 @@
           "version",
           "updatedAt",
           "values",
-          "translations"
+          "translations",
+          "completeness"
         ]
       },
       "ProductCreate": {
@@ -502,10 +580,12 @@
             "enum": [
               "text",
               "option",
+              "options",
               "number",
               "boolean",
               "date"
-            ]
+            ],
+            "description": "options = choix multiple dans une liste"
           },
           "localizable": {
             "type": "boolean"
@@ -523,6 +603,33 @@
               "maxLength": 255
             },
             "description": "libellé par code de langue"
+          },
+          "rules": {
+            "type": "object",
+            "properties": {
+              "maxLength": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "decimals": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "min": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "max": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            }
           }
         },
         "required": [
@@ -530,7 +637,8 @@
           "dataType",
           "localizable",
           "filterable",
-          "labels"
+          "labels",
+          "rules"
         ]
       },
       "AttributeDetail": {
@@ -544,10 +652,12 @@
             "enum": [
               "text",
               "option",
+              "options",
               "number",
               "boolean",
               "date"
-            ]
+            ],
+            "description": "options = choix multiple dans une liste"
           },
           "localizable": {
             "type": "boolean"
@@ -565,6 +675,33 @@
               "maxLength": 255
             },
             "description": "libellé par code de langue"
+          },
+          "rules": {
+            "type": "object",
+            "properties": {
+              "maxLength": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "decimals": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "min": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "max": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            }
           },
           "types": {
             "type": "array",
@@ -579,6 +716,7 @@
           "localizable",
           "filterable",
           "labels",
+          "rules",
           "types"
         ]
       },
@@ -593,10 +731,12 @@
             "enum": [
               "text",
               "option",
+              "options",
               "number",
               "boolean",
               "date"
-            ]
+            ],
+            "description": "options = choix multiple dans une liste"
           },
           "localizable": {
             "type": "boolean"
@@ -615,11 +755,42 @@
             },
             "description": "libellé par code de langue"
           },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          },
           "types": {
             "description": "types de document qui portent l’attribut dès sa création",
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "options": {
+            "description": "valeurs de la liste (option, options)",
+            "maxItems": 10000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -645,6 +816,9 @@
           },
           "filterable": {
             "type": "boolean"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
           }
         },
         "additionalProperties": false
@@ -703,11 +877,93 @@
             },
             "description": "libellé par code de langue"
           },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          },
           "attributes": {
             "maxItems": 2000,
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe)"
+            }
+          },
+          "completeness": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "attributes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "attributes"
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -730,12 +986,96 @@
             },
             "description": "libellé par code de langue"
           },
+          "groups": {
+            "description": "liste complète et ordonnée : un groupe absent est supprimé, ses attributs restent sans groupe",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          },
           "attributes": {
             "description": "liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan",
             "maxItems": 2000,
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe)"
+            }
+          },
+          "completeness": {
+            "description": "liste complète et ordonnée des complétudes du type",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "attributes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "attributes"
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -822,10 +1162,145 @@
             },
             "description": "libellé par code de langue"
           },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                }
+              },
+              "required": [
+                "code",
+                "labels"
+              ]
+            }
+          },
+          "completeness": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "attributes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "labels",
+                "attributes"
+              ]
+            }
+          },
           "attributes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Attribute"
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "dataType": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "option",
+                    "options",
+                    "number",
+                    "boolean",
+                    "date"
+                  ],
+                  "description": "options = choix multiple dans une liste"
+                },
+                "localizable": {
+                  "type": "boolean"
+                },
+                "filterable": {
+                  "type": "boolean"
+                },
+                "labels": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  "description": "libellé par code de langue"
+                },
+                "rules": {
+                  "type": "object",
+                  "properties": {
+                    "maxLength": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "decimals": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "min": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    },
+                    "max": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    }
+                  }
+                },
+                "group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "dataType",
+                "localizable",
+                "filterable",
+                "labels",
+                "rules",
+                "group"
+              ]
             }
           }
         },
@@ -833,8 +1308,133 @@
           "code",
           "kind",
           "labels",
+          "groups",
+          "completeness",
           "attributes"
         ]
+      },
+      "Rules": {
+        "type": "object",
+        "properties": {
+          "maxLength": {
+            "description": "texte",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decimals": {
+            "description": "nombre",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "min": {
+            "description": "nombre, ou date AAAA-MM-JJ",
+            "type": [
+              "number",
+              "string",
+              "null"
+            ]
+          },
+          "max": {
+            "description": "nombre, ou date AAAA-MM-JJ",
+            "type": [
+              "number",
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "règles de validation, selon le type de données"
+      },
+      "Option": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "libellé par code de langue"
+          }
+        },
+        "required": [
+          "code",
+          "labels"
+        ]
+      },
+      "OptionCreate": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "libellé par code de langue"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "OptionPatch": {
+        "type": "object",
+        "properties": {
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "libellé par code de langue"
+          },
+          "position": {
+            "description": "rang, 1 = première",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
       },
       "AttributePage": {
         "type": "object",
@@ -2198,6 +2798,12 @@
         "type": "array",
         "items": {
           "$ref": "#/components/schemas/DocumentTypeSummary"
+        }
+      },
+      "getAttributesBy_codeOptions200": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Option"
         }
       },
       "getPurges200": {
@@ -4563,6 +5169,341 @@
           },
           "409": {
             "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attributes/{code}/options": {
+      "get": {
+        "summary": "Valeurs d'une liste",
+        "tags": [
+          "Modèle"
+        ],
+        "operationId": "getAttributesBy_codeOptions",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getAttributesBy_codeOptions200"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Ajouter une valeur à la liste",
+        "tags": [
+          "Modèle"
+        ],
+        "operationId": "postAttributesBy_codeOptions",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Option"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflit : doublon, élément utilisé, version périmée ou tâche en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attributes/{code}/options/{option}": {
+      "patch": {
+        "summary": "Renommer ou déplacer une valeur",
+        "tags": [
+          "Modèle"
+        ],
+        "operationId": "patchAttributesBy_codeOptionsBy_option",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "option",
+            "in": "path",
+            "required": true,
+            "description": "code de la valeur",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Succès",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Option"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON mal formé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Supprimer une valeur (effacée des fiches en arrière-plan)",
+        "tags": [
+          "Modèle"
+        ],
+        "operationId": "deleteAttributesBy_codeOptionsBy_option",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "code produit",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "option",
+            "in": "path",
+            "required": true,
+            "description": "code de la valeur",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sans contenu"
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interdit à ce rôle ou à ce profil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
             "content": {
               "application/json": {
                 "schema": {

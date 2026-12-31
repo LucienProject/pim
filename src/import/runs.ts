@@ -7,7 +7,7 @@ import { ConflictError, InvalidError, NotFoundError } from '../errors.ts'
 import { kickIndexing } from '../indexer.ts'
 import { loadModel } from '../model.ts'
 import { importCategories } from './categories.ts'
-import { checkMapping, checkOptions, proposeMapping, type Kind, type Mapping, type Options } from './mapping.ts'
+import { checkMapping, checkOptions, loadOptionLabels, proposeMapping, type Kind, type Mapping, type Options } from './mapping.ts'
 import { parseRow, plan, writeBatch, type Outcome, type Parsed, type RowError } from './products.ts'
 import { detectCsv, formatOf, readSheet, type CsvFormat, type Format, type Row } from './read.ts'
 
@@ -218,14 +218,15 @@ async function inBatch<T>(t: Tenant, dryRun: boolean, work: (c: pg.PoolClient) =
 }
 
 async function products(t: Tenant, r: RunRow, header: string[], rows: AsyncIterable<Row>, report: Report) {
-  const { model, typeAttributes } = await withTenant(t, async (c) => {
+  const { model, typeAttributes, labels } = await withTenant(t, async (c) => {
     const model = await loadModel(c)
     const typeAttributes = new Map<number, Set<number>>()
     const { rows: links } = await c.query<{ document_type_id: number; attribute_id: number }>('SELECT document_type_id, attribute_id FROM document_type_attribute')
     for (const l of links) (typeAttributes.get(l.document_type_id) ?? typeAttributes.set(l.document_type_id, new Set()).get(l.document_type_id)!).add(l.attribute_id)
-    return { model, typeAttributes }
+    const mapped = Object.values(r.mapping).flatMap((x) => ('attribute' in x ? [model.byCode.attributes.get(x.attribute)!] : []))
+    return { model, typeAttributes, labels: await loadOptionLabels(c, mapped) }
   })
-  const p = plan(model, header, r.mapping, r.options, typeAttributes)
+  const p = plan(model, header, r.mapping, r.options, typeAttributes, labels)
   const author = `import:${r.id}`
   const seen = new Map<string, number>()
   let batch: Parsed[] = []

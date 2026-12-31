@@ -1,10 +1,10 @@
-import { Alert, Anchor, Badge, Button, Card, Group, Loader, Select, Stack, Text, Title } from '@mantine/core'
+import { Alert, Anchor, Badge, Button, Card, Group, Loader, Popover, Select, Stack, Text, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, ApiError, unwrap } from '../api/client'
-import { useDocumentType, useLocales } from '../api/model'
+import { labelOf, useDocumentType, useLocales } from '../api/model'
 import { useMe } from '../session'
 import { AttributeEditor, toPatch, type Edits } from '../components/AttributeEditor'
 import { CategorySelect } from '../components/CategorySelect'
@@ -69,8 +69,34 @@ export function ProductPage() {
             data={locales.map((l) => ({ value: l.code, label: l.fallback ? `${l.code} (repli ${l.fallback})` : l.code }))} />
         </Group>
       </Card>
+      {type.data.completeness.length > 0 && (
+        <Group gap="sm">
+          <Text size="sm" c="dimmed">Complétude ({locale}) :</Text>
+          {type.data.completeness.map((c) => {
+            const r = p.completeness[c.code]?.[locale]
+            if (!r) return null
+            const color = r.percent === 100 ? 'green' : r.percent >= 50 ? 'yellow' : 'red'
+            return (
+              <Popover key={c.code} width={300} withArrow disabled={!r.missing.length}>
+                <Popover.Target>
+                  <Badge color={color} variant="light" size="lg" style={{ cursor: r.missing.length ? 'pointer' : undefined }}>
+                    {labelOf(c, locale)} {r.percent} %
+                  </Badge>
+                </Popover.Target>
+                <Popover.Dropdown>
+                  <Text size="sm" fw={600} mb={4}>À remplir</Text>
+                  {r.missing.map((code) => {
+                    const a = type.data!.attributes.find((x) => x.code === code)
+                    return <Text key={code} size="sm">{a ? labelOf(a, locale) : code}</Text>
+                  })}
+                </Popover.Dropdown>
+              </Popover>
+            )
+          })}
+        </Group>
+      )}
       <Card withBorder>
-        <AttributeEditor attributes={type.data.attributes} stored={p} edits={edits} locale={locale}
+        <AttributeEditor attributes={type.data.attributes} groups={type.data.groups} stored={p} edits={edits} locale={locale} readOnly={readOnly}
           onEdit={(key, v) => setEdits((e) => ({ ...e, [key]: v }))} />
       </Card>
     </Stack>

@@ -1,17 +1,17 @@
 import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
 import { es } from './es.ts'
-import { encode, fieldKey } from './filter.ts'
-import { ancestors, loadModel, localized, NO_LOCALE, type Model, type Value } from './model.ts'
+import { completenessKey, encodeIndexed, fieldKey, sortableNumber } from './filter.ts'
+import { ancestors, completenessOf, loadModel, localized, NO_LOCALE, type Model, type Value } from './model.ts'
 
 type Row = { id: number; document_type_id: number; version: number; category_id: number | null; locale_id: number | null; values: Record<string, Value> | null }
-type Doc = { product_id: number; type_id: number; version: number; category: number[]; f: Record<string, string> }
+type Doc = { product_id: number; type_id: number; version: number; category: number[]; f: Record<string, string | string[]> }
 
 export function toDocument(model: Model, p: Row, values: Map<number, Record<string, Value>>): Doc {
-  const f: Record<string, string> = {}
+  const f: Record<string, string | string[]> = {}
   for (const [key, v] of Object.entries(values.get(NO_LOCALE) ?? {})) {
     const a = model.attributes.get(Number(key))
-    if (a?.filterable && !a.localizable) f[fieldKey(a.id)] = encode(a, v)
+    if (a?.filterable && !a.localizable) f[fieldKey(a.id)] = encodeIndexed(a, v)
   }
   const translated = new Set<number>()
   for (const [localeId, record] of values) {
@@ -22,7 +22,14 @@ export function toDocument(model: Model, p: Row, values: Map<number, Record<stri
     if (!a?.filterable || !a.localizable) continue
     for (const localeId of model.locales.keys()) {
       const v = localized(model, values, id, localeId)
-      if (v !== undefined) f[fieldKey(id, localeId)] = encode(a, v)
+      if (v !== undefined) f[fieldKey(id, localeId)] = encodeIndexed(a, v)
+    }
+  }
+  // Taux de complétude par langue, pour filtrer (« web à 100 % en fr_FR »).
+  const ratios = completenessOf(model, p.document_type_id, values)
+  for (const c of model.completeness.get(p.document_type_id) ?? []) {
+    for (const [locale, { ratio }] of Object.entries(ratios[c.code]!)) {
+      f[completenessKey(c.id, model.byCode.locales.get(locale)!.id)] = sortableNumber(Math.round(ratio * 100))
     }
   }
   const category = p.category_id === null ? [] : ancestors(model, p.category_id)

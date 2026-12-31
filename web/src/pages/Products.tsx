@@ -1,11 +1,11 @@
-import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { ActionIcon, Alert, Anchor, Badge, Button, Card, Group, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconArrowRight, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { api, unwrap, type Filter } from '../api/client'
-import { labelOf, useAttributes, useCategories, useDocumentTypes } from '../api/model'
+import { api, unwrap, type Attribute, type Filter } from '../api/client'
+import { isList, labelOf, useAttributes, useCategories, useDocumentType, useDocumentTypes, useLocales, useOptions } from '../api/model'
 import { CategorySelect } from '../components/CategorySelect'
 
 type Condition = { attr: string | null; value: string }
@@ -15,6 +15,11 @@ export function Products() {
   const [params, setParams] = useSearchParams()
   const category = params.get('category')
   const type = params.get('type')
+  const completeness = params.get('completeness')
+  const completenessLocale = params.get('clocale') ?? 'fr_FR'
+  const minimum = Number(params.get('min') ?? 100)
+  const typeDetail = useDocumentType(type)
+  const { data: locales = [] } = useLocales()
   const [conditions, setConditions] = useState<Condition[]>([])
   const [applied, setApplied] = useState<Condition[]>([])
   const [code, setCode] = useState('')
@@ -28,6 +33,7 @@ export function Products() {
     const all: Filter[] = []
     if (category) all.push({ category })
     if (type) all.push({ type })
+    if (type && completeness) all.push({ completeness, type, locale: completenessLocale, min: minimum })
     for (const c of applied) {
       const a = filterable.find((x) => x.code === c.attr)
       if (!a || c.value === '') continue
@@ -35,7 +41,7 @@ export function Products() {
       all.push({ attr: a.code, op: 'eq', value })
     }
     return all.length ? { all } : undefined
-  }, [category, type, applied, filterable])
+  }, [category, type, applied, filterable, completeness, completenessLocale, minimum])
 
   const results = useInfiniteQuery({
     queryKey: ['search', filter],
@@ -76,13 +82,23 @@ export function Products() {
             <Select label="Type" placeholder="Tous les types" clearable value={type} onChange={(v) => set('type', v)}
               data={types.filter((t) => t.kind === 'product').map((t) => ({ value: t.code, label: labelOf(t) }))} />
           </Group>
+          {type && !!typeDetail.data?.completeness.length && (
+            <Group grow align="flex-end">
+              <Select label="Complétude" placeholder="Toutes" clearable value={completeness} onChange={(v) => set('completeness', v)}
+                data={typeDetail.data.completeness.map((c) => ({ value: c.code, label: labelOf(c) }))} />
+              <Select label="Langue" value={completenessLocale} allowDeselect={false} disabled={!completeness}
+                data={locales.map((l) => l.code)} onChange={(v) => set('clocale', v)} />
+              <NumberInput label="Au moins (%)" min={0} max={100} value={minimum} disabled={!completeness}
+                onChange={(v) => set('min', v === '' ? null : String(v))} />
+            </Group>
+          )}
           {conditions.map((c, i) => (
             <Group key={i} align="flex-end" grow>
               <Select label={i === 0 ? 'Attribut' : undefined} placeholder="Attribut filtrable" searchable limit={100} value={c.attr}
                 data={filterable.map((a) => ({ value: a.code, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` }))} onChange={(attr) => setConditions(conditions.map((x, j) => (j === i ? { ...x, attr } : x)))} />
               <Group gap="xs" align="flex-end" wrap="nowrap">
-                <TextInput label={i === 0 ? 'Valeur égale à' : undefined} style={{ flex: 1 }} value={c.value}
-                  onChange={(e) => { const value = e.currentTarget.value; setConditions(conditions.map((x, j) => (j === i ? { ...x, value } : x))) }} />
+                <ConditionValue attribute={filterable.find((a) => a.code === c.attr)} label={i === 0 ? 'Valeur égale à' : undefined} value={c.value}
+                  onChange={(value) => setConditions(conditions.map((x, j) => (j === i ? { ...x, value } : x)))} />
                 <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Retirer la condition"
                   onClick={() => setConditions(conditions.filter((_, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
               </Group>
@@ -118,4 +134,16 @@ export function Products() {
       )}
     </Stack>
   )
+}
+
+/** Valeur d'une condition : liste déroulante pour un attribut à liste, saisie libre sinon. */
+function ConditionValue({ attribute, label, value, onChange }: {
+  attribute: Attribute | undefined; label?: string; value: string; onChange: (v: string) => void
+}) {
+  const { data: options = [] } = useOptions(attribute && isList(attribute) ? attribute.code : null)
+  if (attribute && isList(attribute)) {
+    return <Select label={label} style={{ flex: 1 }} searchable limit={200} value={value || null} placeholder="Valeur" aria-label="Valeur de la condition"
+      data={options.map((o) => ({ value: o.code, label: labelOf(o) }))} onChange={(v) => onChange(v ?? '')} />
+  }
+  return <TextInput label={label} style={{ flex: 1 }} value={value} aria-label="Valeur de la condition" onChange={(e) => onChange(e.currentTarget.value)} />
 }

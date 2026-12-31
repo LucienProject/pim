@@ -9,6 +9,8 @@ export type Filter =
   | { type: number }
   /** Branche de l'arborescence interne, sous-nœuds compris. */
   | { category: number }
+  /** Taux d'une complétude dans une langue, en pourcentage (bornes incluses). */
+  | { completeness: number; locale: number; min?: number; max?: number }
   | { attr: number; locale?: number; op: 'eq'; value: Value }
   | { attr: number; locale?: number; op: 'in'; value: Value[] }
   | { attr: number; locale?: number; op: 'between'; min?: Value; max?: Value }
@@ -21,6 +23,7 @@ export type CodeFilter =
   | { not: CodeFilter }
   | { type: string }
   | { category: string }
+  | { completeness: string; type: string; locale: string; min?: number; max?: number }
   | { attr: string; locale?: string; op: 'eq'; value: Value }
   | { attr: string; locale?: string; op: 'in'; value: Value[] }
   | { attr: string; locale?: string; op: 'between'; min?: Value; max?: Value }
@@ -36,6 +39,13 @@ export function resolveFilter(model: Model, f: CodeFilter): Filter {
   if ('all' in f) return { all: f.all.map((x) => resolveFilter(model, x)) }
   if ('any' in f) return { any: f.any.map((x) => resolveFilter(model, x)) }
   if ('not' in f) return { not: resolveFilter(model, f.not) }
+  // Avant « type » : un filtre de complétude porte aussi une clé type.
+  if ('completeness' in f) {
+    const type = find(model.byCode.types, f.type, 'type de document')
+    const c = model.completeness.get(type.id)?.find((x) => x.code === f.completeness)
+    if (!c) throw new InvalidError(`complétude « ${f.completeness} » inconnue pour « ${f.type} »`)
+    return { completeness: c.id, locale: find(model.byCode.locales, f.locale, 'langue').id, min: f.min, max: f.max }
+  }
   if ('type' in f) return { type: find(model.byCode.types, f.type, 'type de document').id }
   if ('category' in f) return { category: find(model.byCode.categories, f.category, 'nœud').id }
   const attr = find(model.byCode.attributes, f.attr, 'attribut').id
@@ -58,9 +68,18 @@ export function sortableNumber(n: number): string {
 }
 
 export function encode(a: Attribute, v: Value): string {
+  if (Array.isArray(v)) throw new InvalidError(`attribut « ${a.code} » : une seule valeur attendue dans un filtre (« in » pour plusieurs)`)
   if (a.data_type === 'number') return sortableNumber(Number(v))
   return String(v).slice(0, MAX_KEYWORD)
 }
+
+/** Valeur indexée : une liste (choix multiple) l'est élément par élément, et « eq » trouve l'un d'eux. */
+export function encodeIndexed(a: Attribute, v: Value): string | string[] {
+  return Array.isArray(v) ? v.map((x) => encode(a, x)) : encode(a, v)
+}
+
+/** Champ du taux d'une complétude dans une langue, en pourcentage trié comme un nombre. */
+export const completenessKey = (completenessId: number, localeId: number) => `c${completenessId}_l${localeId}`
 
 export function fieldKey(attributeId: number, localeId?: number): string {
   return localeId ? `a${attributeId}_l${localeId}` : `a${attributeId}`
@@ -81,6 +100,12 @@ export function compile(model: Model, f: Filter): object {
   if ('category' in f) {
     if (!model.categories.has(f.category)) throw new InvalidError(`nœud ${f.category} supprimé`)
     return { term: { category: f.category } }
+  }
+  if ('completeness' in f) {
+    const field = `f.${completenessKey(f.completeness, f.locale)}`
+    return { range: { [field]: {
+      gte: sortableNumber(f.min ?? 0), lte: sortableNumber(f.max ?? 100)
+    } } }
   }
   if (!('attr' in f)) throw new InvalidError(`filtre inconnu : ${JSON.stringify(f)}`)
 

@@ -37,6 +37,14 @@ export const usePurges = (enabled = true) => useQuery({
 export const labelOf = (x: { code: string; labels: Record<string, string> }, locale = 'fr_FR') =>
   x.labels[locale] ?? Object.values(x.labels)[0] ?? x.code
 
+/** Valeurs d'une liste (option, options), chargées à la demande. */
+export const useOptions = (code: string | null | undefined) => useQuery({
+  queryKey: ['options', code], enabled: !!code, ...forever,
+  queryFn: () => unwrap(api.GET('/attributes/{code}/options', { params: { path: { code: code! } } }))
+})
+
+export const isList = (a: { dataType: string }) => a.dataType === 'option' || a.dataType === 'options'
+
 export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: () => unwrap(api.GET('/categories')) })
 
 /** Libellé d'un nœud dans la langue de l'interface, à défaut son code. */

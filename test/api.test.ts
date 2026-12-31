@@ -114,7 +114,7 @@ test('modèle de données : langues, types, attributs par pages', async () => {
   assert.deepEqual(types.find((x: any) => x.code === 'rayon'), { code: 'rayon', kind: 'category', labels: {}, attributes: 3 })
   const shoes = (await call({ url: '/document-types/shoes' })).body
   assert.equal(shoes.attributes.length, 2000)
-  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true, labels: {} })
+  assert.deepEqual(shoes.attributes[0], { code: 'color', dataType: 'option', localizable: false, filterable: true, labels: {}, rules: {}, group: null })
   const page1 = (await call({ url: '/attributes?limit=1000' })).body
   const page2 = (await call({ url: `/attributes?limit=1000&after=${page1.next}` })).body
   assert.equal(page1.items.length + page2.items.length, 2000)
@@ -129,7 +129,7 @@ test("cycle de vie d'un produit : création, lecture, modification, suppression"
   assert.equal(created.status, 201)
   assert.deepEqual({ ...created.body, updatedAt: undefined }, {
     code: 'NEUF-1', type: 'shoes', category: 'shoes_1', categoryPath: 'pim/shoes/shoes_1', version: 1, updatedAt: undefined,
-    values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }
+    values: { color: 'red', price: 10 }, translations: { fr_FR: { name: 'Bottes' } }, completeness: {}
   })
   assert.deepEqual((await call({ url: '/products/NEUF-1' })).body, created.body)
 
@@ -305,6 +305,7 @@ async function searchable(filter: unknown, expected: number): Promise<number> {
 
 test("la recherche suit les écritures de l'API, sans indexation manuelle", async () => {
   const fluo = { attr: 'color', op: 'eq', value: 'fluo' }
+  for (const code of ['fluo', 'balayage']) assert.equal((await call({ method: 'POST', url: '/attributes/color/options', body: { code } })).status, 201)
   assert.equal((await call({ method: 'POST', url: '/products', body: { code: 'IDX-1', type: 'shoes', values: { color: 'fluo' } } })).status, 201)
   const created = await searchable(fluo, 1)
   assert.equal((await call({ method: 'PATCH', url: '/products/IDX-1', body: { values: { color: 'red' } } })).status, 200)

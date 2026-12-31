@@ -27,7 +27,8 @@ before(async () => {
   await M.createLocale(t, { code: 'en_US' })
   await M.createLocale(t, { code: 'fr_BE', fallback: 'fr_FR' })
   await M.createAttribute(t, { code: 'name', dataType: 'text', localizable: true, labels: { fr_FR: 'Nom', en_US: 'Name' } })
-  await M.createAttribute(t, { code: 'color', dataType: 'option', filterable: true, labels: { fr_FR: 'Couleur' } })
+  await M.createAttribute(t, { code: 'color', dataType: 'option', filterable: true, labels: { fr_FR: 'Couleur' },
+    options: ['red', 'blue', 'green'].map((code) => ({ code })) })
   await M.createAttribute(t, { code: 'weight', dataType: 'number' })
   await M.createDocumentType(t, { code: 'shoes', labels: { fr_FR: 'Chaussures' }, attributes: ['name', 'color', 'weight'] })
 })
@@ -58,7 +59,7 @@ test('attributs : codes, libellés et types', async () => {
   const a = await M.createAttribute(t, {
     code: 'height', dataType: 'number', labels: { fr_FR: ' Hauteur ', en_US: '' }, types: ['shoes']
   })
-  assert.deepEqual(a, { code: 'height', dataType: 'number', localizable: false, filterable: false, labels: { fr_FR: 'Hauteur' }, types: ['shoes'] })
+  assert.deepEqual(a, { code: 'height', dataType: 'number', localizable: false, filterable: false, labels: { fr_FR: 'Hauteur' }, rules: {}, types: ['shoes'] })
   assert.deepEqual((await M.getDocumentType(t, 'shoes')).attributes.map((x) => x.code), ['name', 'color', 'weight', 'height'])
   await assert.rejects(M.createAttribute(t, { code: 'Color', dataType: 'text' }), ConflictError, 'codes comparés sans la casse')
   await assert.rejects(M.createAttribute(t, { code: 'category', dataType: 'text' }), InvalidError, 'réservé par l’import')
@@ -180,4 +181,109 @@ test('rendre un attribut filtrable réindexe les produits du type', async () => 
   const fresh = await withTenant(t, loadModel)
   const found = await searchProducts(t, fresh, { filter: resolveFilter(fresh, { attr: 'sole', op: 'eq', value: 'cuir' }) })
   assert.equal(found.total, 1)
+})
+
+// ---- Modèle enrichi : listes, règles, groupes, complétudes ----
+
+const search = async (filter: Parameters<typeof resolveFilter>[1]) => {
+  await drainOutbox(t)
+  const model = await withTenant(t, loadModel)
+  return (await searchProducts(t, model, { filter: resolveFilter(model, filter) })).total
+}
+
+test('liste de valeurs : seuls ses codes sont acceptés ; libellés et ordre se modifient', async () => {
+  await M.createAttribute(t, {
+    code: 'season', dataType: 'option', filterable: true, types: ['shoes'],
+    options: [{ code: 'summer', labels: { fr_FR: 'Été' } }, { code: 'winter', labels: { fr_FR: 'Hiver' } }]
+  })
+  await assert.rejects(M.createAttribute(t, { code: 'x', dataType: 'option', localizable: true }), /ne se traduit pas/)
+  await assert.rejects(product('O1', { values: { season: 'autumn' } }), /« autumn » absent\(e\) de la liste/)
+  await product('O1', { values: { season: 'summer' } })
+  await M.createOption(t, 'season', { code: 'autumn', labels: { fr_FR: 'Automne' }, position: 2 })
+  await assert.rejects(M.createOption(t, 'season', { code: 'autumn' }), ConflictError)
+  await assert.rejects(M.createOption(t, 'season', { code: 'a|b' }), InvalidError)
+  await M.patchOption(t, 'season', 'winter', { labels: { fr_FR: 'Hiver', en_US: 'Winter' }, position: 1 })
+  assert.deepEqual((await M.listOptions(t, 'season')).map((o) => o.code), ['winter', 'summer', 'autumn'])
+  assert.equal((await patchProduct(t, 'O1', { values: { season: 'autumn' } }, 'test')).values.season, 'autumn')
+  await assert.rejects(M.listOptions(t, 'weight'), /n'est pas une liste/)
+})
+
+test('choix multiple : une liste de codes, filtrable valeur par valeur, vidée par une liste vide', async () => {
+  await M.createAttribute(t, {
+    code: 'tags', dataType: 'options', filterable: true, types: ['shoes'], options: ['eco', 'promo', 'new'].map((code) => ({ code }))
+  })
+  await product('M1', { values: { tags: ['eco', 'promo'] } })
+  await product('M2', { values: { tags: ['promo'] } })
+  await assert.rejects(product('M3', { values: { tags: ['eco', 'eco'] } }), /deux fois/)
+  await assert.rejects(product('M3', { values: { tags: 'eco' } }), InvalidError)
+  assert.equal(await search({ attr: 'tags', op: 'eq', value: 'promo' }), 2)
+  assert.equal(await search({ attr: 'tags', op: 'eq', value: 'eco' }), 1)
+  assert.equal(await search({ attr: 'tags', op: 'in', value: ['eco', 'new'] }), 1)
+  assert.equal((await patchProduct(t, 'M2', { values: { tags: [] } }, 'test')).values.tags, undefined)
+})
+
+test('supprimer une valeur de liste l’efface des fiches, en choix simple comme multiple', async () => {
+  await patchProduct(t, 'M2', { values: { tags: ['promo'] } }, 'test')
+  await M.deleteOption(t, 'tags', 'promo')
+  await M.deleteOption(t, 'season', 'autumn')
+  await assert.rejects(M.createOption(t, 'tags', { code: 'promo' }), /effacement/, 'pas de retour tant que l’effacement n’est pas fini')
+  assert.equal(await runPurges(t), 3)
+  assert.deepEqual((await getProduct(t, 'M1')).values.tags, ['eco'], 'la valeur sort de la liste')
+  assert.equal((await getProduct(t, 'M2')).values.tags, undefined, 'liste vidée : valeur effacée')
+  assert.equal((await getProduct(t, 'O1')).values.season, undefined)
+  const [log] = await sql(`SELECT changes FROM change_log c JOIN product p ON p.id = c.product_id WHERE p.code = 'M1' ORDER BY c.id DESC LIMIT 1`)
+  assert.deepEqual([log.changes[1].before, log.changes[1].after], [['eco', 'promo'], ['eco']])
+  await M.createOption(t, 'tags', { code: 'promo' })
+})
+
+test('règles de validation : longueur, bornes, décimales, dates', async () => {
+  await M.patchAttribute(t, 'sole', { rules: { maxLength: 5 } })
+  await M.patchAttribute(t, 'weight', { rules: { min: 0, max: 10, decimals: 1 } })
+  await assert.rejects(patchProduct(t, 'M1', { values: { sole: 'caoutchouc' } }, 'test'), /10 caractères pour 5 au plus/)
+  await assert.rejects(patchProduct(t, 'M1', { values: { weight: 12 } }, 'test'), /supérieur au maximum 10/)
+  await assert.rejects(patchProduct(t, 'M1', { values: { weight: -1 } }, 'test'), /inférieur au minimum 0/)
+  await assert.rejects(patchProduct(t, 'M1', { values: { weight: 1.25 } }, 'test'), /plus de 1 décimale/)
+  assert.equal((await patchProduct(t, 'M1', { values: { weight: 1.5, sole: 'cuir' } }, 'test')).values.weight, 1.5)
+  await assert.rejects(M.patchAttribute(t, 'weight', { rules: { maxLength: 3 } }), /sans objet/)
+  await assert.rejects(M.patchAttribute(t, 'weight', { rules: { min: 5, max: 1 } }), /minimum dépasse/)
+  await M.createAttribute(t, { code: 'launch', dataType: 'date', types: ['shoes'], rules: { min: '2020-01-01' } })
+  await assert.rejects(patchProduct(t, 'M1', { values: { launch: '2019-12-31' } }, 'test'), /antérieure au 2020-01-01/)
+  await M.patchAttribute(t, 'weight', { rules: { min: null, max: null, decimals: null } })
+  assert.deepEqual((await M.getAttribute(t, 'weight')).rules, {})
+})
+
+test('groupes : sections ordonnées du type ; un code seul garde son groupe', async () => {
+  const type = await M.patchDocumentType(t, 'shoes', {
+    groups: [{ code: 'marketing', labels: { fr_FR: 'Marketing' } }, { code: 'logistique' }],
+    attributes: [{ code: 'name', group: 'marketing' }, { code: 'color', group: 'marketing' }, { code: 'weight', group: 'logistique' },
+      'sole', 'height', 'season', 'tags', 'launch']
+  })
+  assert.deepEqual(type.groups.map((g) => g.code), ['marketing', 'logistique'])
+  assert.deepEqual(type.attributes.slice(0, 4).map((a) => [a.code, a.group]), [['name', 'marketing'], ['color', 'marketing'], ['weight', 'logistique'], ['sole', null]])
+  const reordered = await M.patchDocumentType(t, 'shoes', { attributes: ['weight', 'name', 'color', 'sole', 'height', 'season', 'tags', 'launch'] })
+  assert.equal(reordered.attributes[0]!.group, 'logistique', 'groupe gardé')
+  const removed = await M.patchDocumentType(t, 'shoes', { groups: [{ code: 'marketing', labels: { fr_FR: 'Marketing' } }] })
+  assert.equal(removed.attributes.find((a) => a.code === 'weight')!.group, null, 'groupe supprimé : attribut sans groupe')
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { attributes: [{ code: 'name', group: 'inconnu' }] }), /groupe « inconnu » inconnu/)
+})
+
+test('complétudes : taux par langue avec la langue de repli, et filtre de recherche', async () => {
+  const type = await M.patchDocumentType(t, 'shoes', { completeness: [{ code: 'web', labels: { fr_FR: 'Web' }, attributes: ['name', 'color'] }] })
+  assert.deepEqual(type.completeness, [{ code: 'web', labels: { fr_FR: 'Web' }, attributes: ['name', 'color'] }])
+  await assert.rejects(M.patchDocumentType(t, 'shoes', { completeness: [{ code: 'web', attributes: ['banner'] }] }), /absent du type/)
+  await product('C1', { values: { color: 'red' }, translations: { fr_FR: { name: 'Botte' } } })
+  await product('C2', { values: {}, translations: { fr_FR: { name: 'Sandale' } } })
+  const c1 = (await getProduct(t, 'C1')).completeness.web!
+  assert.deepEqual(c1.fr_FR, { percent: 100, missing: [] })
+  assert.deepEqual(c1.fr_BE, { percent: 100, missing: [] }, 'fr_BE reprend le nom de fr_FR')
+  assert.deepEqual(c1.en_US, { percent: 50, missing: ['name'] })
+  assert.deepEqual((await getProduct(t, 'C2')).completeness.web!.fr_FR, { percent: 50, missing: ['color'] })
+  const complete = await search({ completeness: 'web', type: 'shoes', locale: 'fr_FR', min: 100 })
+  const all = await search({ type: 'shoes' } as never)
+  assert.ok(complete >= 1 && complete < all, `${complete} complets sur ${all}`)
+  assert.equal(await search({ all: [{ completeness: 'web', type: 'shoes', locale: 'fr_FR', min: 100 }, { attr: 'color', op: 'eq', value: 'red' }] } as never) >= 1, true)
+  // Retirer un attribut de la complétude change le taux de tous les produits du type.
+  await M.patchDocumentType(t, 'shoes', { completeness: [{ code: 'web', attributes: ['name'] }] })
+  assert.deepEqual((await getProduct(t, 'C2')).completeness.web!.fr_FR, { percent: 100, missing: [] })
+  assert.equal(await search({ completeness: 'web', type: 'shoes', locale: 'fr_FR', max: 99 }), await search({ completeness: 'web', type: 'shoes', locale: 'fr_FR', max: 0 }))
 })

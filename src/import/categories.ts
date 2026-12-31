@@ -4,7 +4,7 @@ import type pg from 'pg'
 import { InvalidError } from '../errors.ts'
 import { NO_LOCALE, type Attribute, type Model } from '../model.ts'
 import { VALUES, writeValues, type Change } from '../products.ts'
-import { isEmpty, parseCell, type Mapping, type Options } from './mapping.ts'
+import { isEmpty, loadOptionLabels, parseCell, type Mapping, type OptionLabels, type Options } from './mapping.ts'
 import type { Outcome, RowError } from './products.ts'
 import type { Row } from './read.ts'
 
@@ -24,6 +24,7 @@ export async function importCategories(
   c: pg.ClientBase, model: Model, header: string[], mapping: Mapping, options: Options, rows: AsyncIterable<Row>
 ): Promise<{ outcomes: Outcome[]; errors: RowError[]; rows: number }> {
   const columns = compile(model, header, mapping)
+  columns.optionLabels = await loadOptionLabels(c, columns.values.map((v) => v.attribute))
   const errors: RowError[] = []
   const nodes: Node[] = []
   let count = 0
@@ -56,6 +57,8 @@ export async function importCategories(
 type Columns = {
   code: Column; parent?: Column; position?: Column; active?: Column; type?: Column
   labels: (Column & { locale: string })[]; values: (Column & { attribute: Attribute; localeId: number })[]
+  /** Libellés des valeurs de liste, pour lire « Rouge » comme red. */
+  optionLabels?: OptionLabels
 }
 
 function compile(model: Model, header: string[], mapping: Mapping): Columns {
@@ -111,7 +114,7 @@ function parse(cols: Columns, o: Options, row: Row): { node: Node } | { errors: 
       continue
     }
     try {
-      node.changes.push({ attributeId: v.attribute.id, localeId: v.localeId, value: parseCell(v.attribute, cell, o) })
+      node.changes.push({ attributeId: v.attribute.id, localeId: v.localeId, value: parseCell(v.attribute, cell, o, cols.optionLabels) })
     } catch (e) {
       fail(v.name, (e as Error).message)
     }

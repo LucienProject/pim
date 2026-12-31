@@ -458,6 +458,42 @@ export interface paths {
         patch: operations["patchAttributesBy_code"];
         trace?: never;
     };
+    "/attributes/{code}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Valeurs d'une liste */
+        get: operations["getAttributesBy_codeOptions"];
+        put?: never;
+        /** Ajouter une valeur à la liste */
+        post: operations["postAttributesBy_codeOptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/attributes/{code}/options/{option}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Supprimer une valeur (effacée des fiches en arrière-plan) */
+        delete: operations["deleteAttributesBy_codeOptionsBy_option"];
+        options?: never;
+        head?: never;
+        /** Renommer ou déplacer une valeur */
+        patch: operations["patchAttributesBy_codeOptionsBy_option"];
+        trace?: never;
+    };
     "/purges": {
         parameters: {
             query?: never;
@@ -724,7 +760,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        Value: string | number | boolean;
+        Value: string | number | boolean | string[];
         Filter: {
             all: components["schemas"]["Filter"][];
         } | {
@@ -735,6 +771,12 @@ export interface components {
             type: string;
         } | {
             category: string;
+        } | {
+            completeness: string;
+            type: string;
+            locale: string;
+            min?: number;
+            max?: number;
         } | {
             attr: string;
             locale?: string;
@@ -774,6 +816,15 @@ export interface components {
             translations: {
                 [key: string]: {
                     [key: string]: components["schemas"]["Value"];
+                };
+            };
+            /** @description par complétude puis par langue : pourcentage rempli et attributs manquants */
+            completeness: {
+                [key: string]: {
+                    [key: string]: {
+                        percent: number;
+                        missing: string[];
+                    };
                 };
             };
         };
@@ -833,39 +884,69 @@ export interface components {
         };
         Attribute: {
             code: string;
-            /** @enum {string} */
-            dataType: "text" | "option" | "number" | "boolean" | "date";
+            /**
+             * @description options = choix multiple dans une liste
+             * @enum {string}
+             */
+            dataType: "text" | "option" | "options" | "number" | "boolean" | "date";
             localizable: boolean;
             filterable: boolean;
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
             };
+            rules: {
+                maxLength?: number;
+                decimals?: number;
+                min?: number | string;
+                max?: number | string;
+            };
         };
         AttributeDetail: {
             code: string;
-            /** @enum {string} */
-            dataType: "text" | "option" | "number" | "boolean" | "date";
+            /**
+             * @description options = choix multiple dans une liste
+             * @enum {string}
+             */
+            dataType: "text" | "option" | "options" | "number" | "boolean" | "date";
             localizable: boolean;
             filterable: boolean;
             /** @description libellé par code de langue */
             labels: {
                 [key: string]: string;
+            };
+            rules: {
+                maxLength?: number;
+                decimals?: number;
+                min?: number | string;
+                max?: number | string;
             };
             types: string[];
         };
         AttributeCreate: {
             code: string;
-            /** @enum {string} */
-            dataType: "text" | "option" | "number" | "boolean" | "date";
+            /**
+             * @description options = choix multiple dans une liste
+             * @enum {string}
+             */
+            dataType: "text" | "option" | "options" | "number" | "boolean" | "date";
             localizable?: boolean;
             filterable?: boolean;
             /** @description libellé par code de langue */
             labels?: {
                 [key: string]: string;
             };
+            rules?: components["schemas"]["Rules"];
             /** @description types de document qui portent l’attribut dès sa création */
             types?: string[];
+            /** @description valeurs de la liste (option, options) */
+            options?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+            }[];
         };
         AttributePatch: {
             /** @description libellé par code de langue */
@@ -873,6 +954,7 @@ export interface components {
                 [key: string]: string;
             };
             filterable?: boolean;
+            rules?: components["schemas"]["Rules"];
         };
         LocaleCreate: {
             code: string;
@@ -889,15 +971,53 @@ export interface components {
             labels?: {
                 [key: string]: string;
             };
-            attributes?: string[];
+            groups?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+            }[];
+            attributes?: (string | {
+                code: string;
+                group?: string | null;
+            })[];
+            completeness?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+                attributes: string[];
+            }[];
         };
         DocumentTypePatch: {
             /** @description libellé par code de langue */
             labels?: {
                 [key: string]: string;
             };
+            /** @description liste complète et ordonnée : un groupe absent est supprimé, ses attributs restent sans groupe */
+            groups?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+            }[];
             /** @description liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan */
-            attributes?: string[];
+            attributes?: (string | {
+                code: string;
+                group?: string | null;
+            })[];
+            /** @description liste complète et ordonnée des complétudes du type */
+            completeness?: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels?: {
+                    [key: string]: string;
+                };
+                attributes: string[];
+            }[];
         };
         Purge: {
             id: number;
@@ -919,7 +1039,76 @@ export interface components {
             labels: {
                 [key: string]: string;
             };
-            attributes: components["schemas"]["Attribute"][];
+            groups: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels: {
+                    [key: string]: string;
+                };
+            }[];
+            completeness: {
+                code: string;
+                /** @description libellé par code de langue */
+                labels: {
+                    [key: string]: string;
+                };
+                attributes: string[];
+            }[];
+            attributes: {
+                code: string;
+                /**
+                 * @description options = choix multiple dans une liste
+                 * @enum {string}
+                 */
+                dataType: "text" | "option" | "options" | "number" | "boolean" | "date";
+                localizable: boolean;
+                filterable: boolean;
+                /** @description libellé par code de langue */
+                labels: {
+                    [key: string]: string;
+                };
+                rules: {
+                    maxLength?: number;
+                    decimals?: number;
+                    min?: number | string;
+                    max?: number | string;
+                };
+                group: string | null;
+            }[];
+        };
+        /** @description règles de validation, selon le type de données */
+        Rules: {
+            /** @description texte */
+            maxLength?: number | null;
+            /** @description nombre */
+            decimals?: number | null;
+            /** @description nombre, ou date AAAA-MM-JJ */
+            min?: number | string | null;
+            /** @description nombre, ou date AAAA-MM-JJ */
+            max?: number | string | null;
+        };
+        Option: {
+            code: string;
+            /** @description libellé par code de langue */
+            labels: {
+                [key: string]: string;
+            };
+        };
+        OptionCreate: {
+            code: string;
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+            position?: number;
+        };
+        OptionPatch: {
+            /** @description libellé par code de langue */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description rang, 1 = première */
+            position?: number;
         };
         AttributePage: {
             items: components["schemas"]["Attribute"][];
@@ -1247,6 +1436,7 @@ export interface components {
         };
         getLocales200: components["schemas"]["Locale"][];
         getDocumentTypes200: components["schemas"]["DocumentTypeSummary"][];
+        getAttributesBy_codeOptions200: components["schemas"]["Option"][];
         getPurges200: components["schemas"]["Purge"][];
         getChannels200: components["schemas"]["Channel"][];
         getCategories200: components["schemas"]["Category"][];
@@ -3182,6 +3372,270 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttributeDetail"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getAttributesBy_codeOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["getAttributesBy_codeOptions200"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postAttributesBy_codeOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionCreate"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Option"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    deleteAttributesBy_codeOptionsBy_option: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+                /** @description code de la valeur */
+                option: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sans contenu */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Interdit à ce rôle ou à ce profil */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    patchAttributesBy_codeOptionsBy_option: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description code produit */
+                code: string;
+                /** @description code de la valeur */
+                option: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionPatch"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Option"];
                 };
             };
             /** @description Corps JSON mal formé */

@@ -1,9 +1,18 @@
 import type pg from 'pg'
 import { InvalidError } from './errors.ts'
 
-export type DataType = 'text' | 'option' | 'number' | 'boolean' | 'date'
-export type Value = string | number | boolean
-export type Attribute = { id: number; code: string; data_type: DataType; localizable: boolean; filterable: boolean }
+export type DataType = 'text' | 'option' | 'options' | 'number' | 'boolean' | 'date'
+/** Une valeur ; un attribut à choix multiple (options) porte une liste de codes. */
+export type Value = string | number | boolean | string[]
+/** Règles de validation d'un attribut, selon son type de données. */
+export type Rules = { maxLength?: number; decimals?: number; min?: number | string; max?: number | string }
+export type Attribute = {
+  id: number; code: string; data_type: DataType; localizable: boolean; filterable: boolean; rules: Rules
+  /** Codes autorisés, pour option et options. */
+  options?: Set<string>
+}
+/** Complétude d'un type : les attributs à remplir. */
+export type Completeness = { id: number; code: string; typeId: number; attributes: number[] }
 export type Locale = { id: number; code: string; fallback_id: number | null }
 export type Category = { id: number; parent_id: number | null; code: string }
 export type Model = {
@@ -13,6 +22,8 @@ export type Model = {
   categories: Map<number, Category>
   /** Attributs de chaque type de document. */
   typeAttributes: Map<number, Set<number>>
+  /** Complétudes de chaque type, dans l'ordre. */
+  completeness: Map<number, Completeness[]>
   /** Les mêmes, par code : l'API ne parle qu'en codes. */
   byCode: {
     attributes: Map<string, Attribute>
@@ -44,17 +55,27 @@ export async function loadModel(c: pg.ClientBase): Promise<Model> {
 }
 
 async function readModel(c: pg.ClientBase): Promise<Model> {
-  const attributes = await c.query<Attribute>('SELECT id, code, data_type, localizable, filterable FROM attribute')
+  const attributes = await c.query<Attribute>('SELECT id, code, data_type, localizable, filterable, rules FROM attribute')
+  const options = await c.query<{ attribute_id: number; code: string }>('SELECT attribute_id, code FROM attribute_option')
+  const byAttribute = new Map(attributes.rows.map((a) => [a.id, a]))
+  for (const a of attributes.rows) if (a.data_type === 'option' || a.data_type === 'options') a.options = new Set()
+  for (const o of options.rows) byAttribute.get(o.attribute_id)?.options?.add(o.code)
+  const settings = await c.query<Completeness>(
+    `SELECT c.id, c.code, c.document_type_id AS "typeId",
+            array(SELECT a.attribute_id FROM completeness_attribute a WHERE a.completeness_id = c.id ORDER BY a.attribute_id) AS attributes
+     FROM completeness c ORDER BY c.position, c.id`)
   const locales = await c.query<Locale>('SELECT id, code, fallback_id FROM locale ORDER BY id')
   const types = await c.query<{ id: number; code: string; kind: 'product' | 'category' }>('SELECT id, code, kind FROM document_type ORDER BY id')
   const categories = await c.query<Category>('SELECT id, parent_id, code FROM category')
   const links = await c.query<{ document_type_id: number; attribute_id: number }>('SELECT document_type_id, attribute_id FROM document_type_attribute')
   const typeAttributes = new Map(types.rows.map((t) => [t.id, new Set<number>()]))
   for (const l of links.rows) typeAttributes.get(l.document_type_id)?.add(l.attribute_id)
+  const completeness = new Map(types.rows.map((t) => [t.id, [] as Completeness[]]))
+  for (const x of settings.rows) completeness.get(x.typeId)?.push(x)
   const byId = <T extends { id: number }>(rows: T[]) => new Map(rows.map((x) => [x.id, x]))
   const byCode = <T extends { code: string }>(rows: T[]) => new Map(rows.map((x) => [x.code, x]))
   return {
-    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows), typeAttributes,
+    attributes: byId(attributes.rows), locales: byId(locales.rows), types: byId(types.rows), categories: byId(categories.rows), typeAttributes, completeness,
     byCode: {
       attributes: byCode(attributes.rows), locales: byCode(locales.rows), types: byCode(types.rows), categories: byCode(categories.rows)
     }
@@ -96,6 +117,60 @@ export function assertValue(a: Attribute, value: unknown): asserts value is Valu
     : a.data_type === 'boolean' ? typeof value === 'boolean'
     : a.data_type === 'date' ? typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
       && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
+    : a.data_type === 'options' ? Array.isArray(value) && value.length > 0 && value.every((x) => typeof x === 'string')
     : typeof value === 'string'
-  if (!ok) throw new InvalidError(`valeur invalide pour « ${a.code} » (${a.data_type}) : ${JSON.stringify(value)}`)
+  const invalid = (why: string) => new InvalidError(`valeur invalide pour « ${a.code} » : ${why}`)
+  if (!ok) throw invalid(`${JSON.stringify(value)} (${a.data_type}${a.data_type === 'options' ? ', liste non vide de codes' : ''})`)
+  const r = a.rules
+  switch (a.data_type) {
+    case 'option':
+    case 'options': {
+      const codes = Array.isArray(value) ? value : [value as string]
+      if (new Set(codes).size !== codes.length) throw invalid('une valeur apparaît deux fois')
+      const unknown = codes.filter((x) => !a.options?.has(x))
+      if (unknown.length) throw invalid(`${unknown.map((x) => `« ${x} »`).join(', ')} absent(e) de la liste`)
+      break
+    }
+    case 'text':
+      if (r.maxLength !== undefined && (value as string).length > r.maxLength) throw invalid(`${(value as string).length} caractères pour ${r.maxLength} au plus`)
+      break
+    case 'number': {
+      const n = value as number
+      if (r.min !== undefined && n < Number(r.min)) throw invalid(`${n} inférieur au minimum ${r.min}`)
+      if (r.max !== undefined && n > Number(r.max)) throw invalid(`${n} supérieur au maximum ${r.max}`)
+      if (r.decimals !== undefined && decimalsOf(n) > r.decimals) throw invalid(`${n} a plus de ${r.decimals} décimale(s)`)
+      break
+    }
+    case 'date': {
+      const d = value as string
+      if (r.min !== undefined && d < String(r.min)) throw invalid(`${d} antérieure au ${r.min}`)
+      if (r.max !== undefined && d > String(r.max)) throw invalid(`${d} postérieure au ${r.max}`)
+      break
+    }
+  }
+}
+
+function decimalsOf(n: number): number {
+  const s = String(n)
+  if (s.includes('e-')) return Number(s.split('e-')[1]) + (s.split('e-')[0]!.split('.')[1]?.length ?? 0)
+  return s.split('.')[1]?.length ?? 0
+}
+
+/** Taux par complétude puis par langue (0 à 1), avec les attributs manquants. Une complétude vide est remplie. */
+export function completenessOf(model: Model, typeId: number, values: Map<number, Record<string, Value>>) {
+  const out: Record<string, Record<string, { ratio: number; missing: number[] }>> = {}
+  for (const c of model.completeness.get(typeId) ?? []) {
+    const perLocale: Record<string, { ratio: number; missing: number[] }> = {}
+    for (const l of model.locales.values()) {
+      const missing = c.attributes.filter((id) => {
+        const a = model.attributes.get(id)
+        if (!a) return false
+        const v = a.localizable ? localized(model, values, id, l.id) : values.get(NO_LOCALE)?.[id]
+        return v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
+      })
+      perLocale[l.code] = { ratio: c.attributes.length ? (c.attributes.length - missing.length) / c.attributes.length : 1, missing }
+    }
+    out[c.code] = perLocale
+  }
+  return out
 }

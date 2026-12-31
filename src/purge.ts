@@ -11,8 +11,17 @@ const AUTHOR = 'modèle'
 
 type Purge = {
   id: number; attribute_id: number | null; document_type_id: number | null; locale_id: number | null
+  /** Une seule valeur de liste à retirer (attribut option ou options), sinon tout l'attribut. */
+  option_code: string | null
   description: string; cursor: number; kind: 'product' | 'category' | null
 }
+
+// Retire la valeur $3 de l'attribut $2 : clé effacée pour un choix simple, élément retiré d'un choix
+// multiple (et clé effacée si la liste se vide). « ? » trouve le code comme chaîne ou comme élément.
+const WITHOUT_OPTION = `CASE WHEN jsonb_typeof(values -> $2::text) = 'array' AND (values -> $2::text) - $3::text <> '[]'::jsonb
+                             THEN jsonb_set(values, ARRAY[$2::text], (values -> $2::text) - $3::text)
+                             ELSE values - $2::text END`
+const HAS_OPTION = `(values -> $2::text) ? $3::text`
 
 export type PurgeView = { id: number; description: string; status: 'pending' | 'done' | 'failed'; touched: number; error: string | null; createdAt: string; finishedAt: string | null }
 
@@ -55,7 +64,7 @@ export function runPurges(t: Tenant): Promise<number> {
 
 async function next(t: Tenant): Promise<Purge | undefined> {
   return withTenant(t, async (c) => (await c.query<Purge>(
-    `SELECT p.id::int, p.attribute_id, p.document_type_id, p.locale_id, p.description, p.cursor::int, d.kind
+    `SELECT p.id::int, p.attribute_id, p.document_type_id, p.locale_id, p.option_code, p.description, p.cursor::int, d.kind
      FROM value_purge p LEFT JOIN document_type d ON d.id = p.document_type_id
      WHERE p.status = 'pending' ORDER BY p.id LIMIT 1`)).rows[0])
 }
@@ -86,9 +95,15 @@ async function batch(c: pg.ClientBase, purge: Purge): Promise<number | null> {
   // Les nœuds sont peu nombreux et sans version : une seule requête.
   if (purge.kind === 'category' || (purge.locale_id !== null && state.cursor === 0)) {
     if (purge.kind === 'category') {
-      await c.query(`UPDATE category_values SET values = values - $2::text
-                     WHERE category_id IN (SELECT id FROM category WHERE document_type_id = $1) AND values ? $2::text`,
-        [purge.document_type_id, String(purge.attribute_id)])
+      if (purge.option_code !== null) {
+        await c.query(`UPDATE category_values SET values = ${WITHOUT_OPTION}
+                       WHERE category_id IN (SELECT id FROM category WHERE document_type_id = $1) AND ${HAS_OPTION}`,
+          [purge.document_type_id, String(purge.attribute_id), purge.option_code])
+      } else {
+        await c.query(`UPDATE category_values SET values = values - $2::text
+                       WHERE category_id IN (SELECT id FROM category WHERE document_type_id = $1) AND values ? $2::text`,
+          [purge.document_type_id, String(purge.attribute_id)])
+      }
       await finish(c, purge.id)
       return null
     }
@@ -113,7 +128,15 @@ async function batch(c: pg.ClientBase, purge: Purge): Promise<number | null> {
     list.push(entry)
     history.set(productId, list)
   }
-  if (purge.attribute_id !== null) {
+  if (purge.option_code !== null) {
+    const { rows } = await c.query<{ product_id: number; locale_id: number; before: Value; after: Value | null }>(
+      `UPDATE product_values pv SET values = ${WITHOUT_OPTION.replaceAll('values', 'pv.values')}
+       FROM product_values old WHERE old.product_id = pv.product_id AND old.locale_id = pv.locale_id
+         AND pv.product_id = ANY($1::bigint[]) AND ${HAS_OPTION.replaceAll('values', 'pv.values')}
+       RETURNING pv.product_id, pv.locale_id, old.values -> $2::text AS before, pv.values -> $2::text AS after`,
+      [ids, String(purge.attribute_id), purge.option_code])
+    for (const r of rows) note(Number(r.product_id), { attributeId: purge.attribute_id, localeId: r.locale_id, before: r.before, after: r.after })
+  } else if (purge.attribute_id !== null) {
     const key = String(purge.attribute_id)
     const { rows } = await c.query<{ product_id: number; locale_id: number; before: Value }>(
       `SELECT product_id, locale_id, values -> $2::text AS before FROM product_values WHERE product_id = ANY($1::bigint[]) AND values ? $2::text`, [ids, key])

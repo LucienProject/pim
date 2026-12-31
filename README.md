@@ -226,6 +226,36 @@ Mesuré sur le client de 500 000 produits × 30 langues : retirer `name` (tradui
 `shoes` modifie le modèle aussitôt, puis efface ses valeurs sur 200 000 produits en 86 s et les réindexe
 en 66 s. Les fiches restent modifiables pendant ce temps.
 
+## Modèle enrichi
+
+Comme dans l'ancien PIM : listes de valeurs, groupes d'attributs, règles de validation et complétudes
+(migration [0007_rich_model.sql](db/migrations/0007_rich_model.sql)).
+
+- **Listes de valeurs** : un attribut `option` (choix simple) ou `options` (choix multiple) n'accepte que
+  les codes de sa liste. Chaque valeur a un code fixe, des libellés traduits et une position
+  (`/v1/attributes/:code/options`). Les fiches stockent le code : renommer un libellé ne touche aucune
+  fiche ; supprimer une valeur l'efface des fiches en arrière-plan (comme un attribut retiré), et la
+  valeur ne peut pas revenir avant la fin de l'effacement. Une liste ne se traduit pas : ce sont les
+  libellés de ses valeurs qui le sont.
+- **Choix multiple** : la valeur est une liste de codes (`["cuir", "coton"]`), sans doublon ; une liste
+  vide efface la valeur. Dans l'index, chaque code est indexé : le filtre `eq` trouve les produits qui
+  ont ce code parmi les leurs. Dans les CSV, les codes sont séparés par `|`, à l'export comme à l'import.
+- **Import** : une cellule de liste peut porter le code ou le libellé (`Rouge` pour `red`), sans tenir
+  compte de la casse.
+- **Règles de validation** : longueur maximale d'un texte ; minimum, maximum et décimales d'un nombre ;
+  bornes d'une date. Vérifiées par l'API et l'import ; une nouvelle règle vaut pour les écritures
+  suivantes, sans revérifier les valeurs déjà saisies.
+- **Groupes** : sections nommées et ordonnées de chaque type. Un attribut appartient à un groupe de son
+  type, ou à aucun ; la fiche s'affiche par groupe. Supprimer un groupe laisse ses attributs sans groupe.
+- **Complétudes** : pour un type, des listes nommées d'attributs à remplir (« web », « print »…). Chaque
+  produit reçoit un taux par complétude et par langue (une valeur traduite compte avec sa langue de
+  repli), rendu avec les attributs manquants (`GET /products/:code`), indexé, et filtrable :
+  `{ "completeness": "web", "type": "shoes", "locale": "fr_FR", "min": 100 }`. Modifier une complétude,
+  retirer l'un de ses attributs ou ajouter une langue réindexe les produits du type.
+
+Les attributs `option` existants acceptaient du texte libre : la migration fait de leurs valeurs
+actuelles leur liste (12 s sur le client de 500 000 produits : 17 900 valeurs pour 1 472 attributs).
+
 ## Worker
 
 Exports, imports et effacements de valeurs ne tournent plus dans l'API : elle les dépose dans une file,
@@ -326,16 +356,20 @@ npm --prefix web run e2e   # parcours de bout en bout dans Chromium (API et clie
 | Imports | Dépôt CSV/XLSX, correspondance colonne par colonne avec exemples, options, vérification puis import, compteurs et erreurs, rapport complet |
 | Exports | Canal, format, langues et attributs ; suivi ; téléchargement de l'archive |
 | Utilisateurs | Membres (rôle, profil, retrait), invitations (lien à copier, annulation), profils d'accès (branches), jetons d'API (créés une fois, révoqués) |
-| Modèle | Attributs (recherche, création, libellés par langue, filtrable, suppression), types (libellé, attributs ajoutés, retirés et ordonnés), langues (repli, ajout, suppression), effacements en cours |
+| Modèle | Attributs (recherche, création, libellés par langue, filtrable, règles, valeurs de liste, suppression), types (libellé, attributs ajoutés, retirés, ordonnés et groupés ; groupes ; complétudes), langues (repli, ajout, suppression), effacements en cours |
 
 Les libellés des attributs et des types remplacent leurs codes dans la fiche, les filtres et l'import.
 
 Le menu suit le rôle : un éditeur ou un lecteur ne voit que les produits et l'arborescence, et la fiche
 d'un lecteur est en lecture seule.
 
-Neuf parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
+La fiche produit s'affiche par groupe, avec ses taux de complétude dans la langue choisie (et les
+attributs manquants) ; les listes se remplissent par leurs libellés. La recherche filtre aussi sur une
+complétude et sur une valeur de liste.
+
+Dix parcours Playwright couvrent ces écrans (connexion et déconnexion, recherche et modification d'une
 fiche, conflit de version, arborescence, import complet, export, modèle, inscription, invitation d'un
-lecteur). Un test vérifie aussi que `web/openapi.json` correspond
+lecteur, modèle enrichi). Un test vérifie aussi que `web/openapi.json` correspond
 à l'API : modifier l'API sans régénérer les types du front fait échouer `npm test`.
 
 ## Démarrer
@@ -409,6 +443,9 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   début, pas de là où il en était. La file n'a pas encore d'écran de suivi ni de purge des tâches
   terminées.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
+- Modèle enrichi : les groupes n'ont qu'un niveau (l'ancien PIM les imbrique) ; les complétudes ne
+  comptent que des attributs (pas encore de liens ni de médias) ; pas d'import ni d'export des listes de
+  valeurs elles-mêmes ; la fiche charge la liste de chaque attribut affiché (une requête par liste).
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de
   libellé), et l'application n'est pas encore servie par l'API en production (seulement en
   développement, par le relais de Vite).

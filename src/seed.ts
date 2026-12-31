@@ -28,7 +28,7 @@ export function attributeOf(id: number): Attribute {
   return {
     id, code: named ?? `attr_${id}`, localizable,
     data_type: fixed[id] ?? (localizable ? 'text' : kinds[id % 5]!),
-    filterable: id !== A.description && (id <= 20 || id % 50 === 0)
+    filterable: id !== A.description && (id <= 20 || id % 50 === 0), rules: {}
   }
 }
 
@@ -53,9 +53,16 @@ const catalog = TYPES.map((_, i) => {
   return { all, plain: pool.filter((a) => !a.localizable), translated: pool.filter((a) => a.localizable) }
 })
 
+/** Liste de valeurs d'un attribut option : 20 couleurs, 200 marques, 12 valeurs ailleurs. */
+export function optionsOf(a: Attribute): string[] {
+  if (a.id === A.color) return [...COLORS]
+  return Array.from({ length: a.id === A.brand ? 200 : 12 }, (_, i) => `opt_${i}`)
+}
+
 function valueOf(a: Attribute, r: () => number): Value {
   switch (a.data_type) {
     case 'option': return a.id === A.color ? COLORS[Math.floor(r() * 20)]! : `opt_${Math.floor(r() * (a.id === A.brand ? 200 : 12))}`
+    case 'options': return [`opt_${Math.floor(r() * 12)}`]
     case 'number': return Math.round(r() * 50_000) / 100
     case 'boolean': return r() < 0.5
     case 'date': return new Date(Date.UTC(2020, 0, 1 + Math.floor(r() * 2500))).toISOString().slice(0, 10)
@@ -114,6 +121,9 @@ async function model(c: pg.Client): Promise<void> {
   await c.query('INSERT INTO attribute SELECT * FROM unnest($1::int[], $2::text[], $3::text[], $4::bool[], $5::bool[])', [
     attributes.map((a) => a.id), attributes.map((a) => a.code), attributes.map((a) => a.data_type),
     attributes.map((a) => a.localizable), attributes.map((a) => a.filterable)])
+  const lists = attributes.filter((a) => a.data_type === 'option').flatMap((a) => optionsOf(a).map((code, i) => [a.id, code, i + 1] as const))
+  await c.query('INSERT INTO attribute_option (attribute_id, code, position) SELECT * FROM unnest($1::int[], $2::text[], $3::int[])',
+    [lists.map((x) => x[0]), lists.map((x) => x[1]), lists.map((x) => x[2])])
   for (const [i, code] of TYPES.entries()) {
     await c.query('INSERT INTO document_type VALUES ($1, $2)', [i + 1, code])
     await c.query('INSERT INTO document_type_attribute SELECT $1, a, o FROM unnest($2::int[]) WITH ORDINALITY u(a, o)',

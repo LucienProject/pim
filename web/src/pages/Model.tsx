@@ -1,6 +1,6 @@
 import {
-  ActionIcon, Alert, Badge, Button, Card, Grid, Group, Modal, MultiSelect, NavLink, ScrollArea, Select, Stack, Switch, Table, Tabs, Text,
-  TextInput, Title
+  ActionIcon, Alert, Badge, Button, Card, Grid, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Switch, Table, Tabs,
+  Text, TextInput, Title
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
@@ -8,10 +8,10 @@ import { IconArrowDown, IconArrowUp, IconSearch, IconX } from '@tabler/icons-rea
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { api, unwrap, type Attribute, type Schemas } from '../api/client'
-import { labelOf, useAttributes, useDocumentType, useDocumentTypes, useLocales, usePurges } from '../api/model'
+import { isList, labelOf, useAttributes, useDocumentType, useDocumentTypes, useLocales, useOptions, usePurges } from '../api/model'
 
 const DATA_TYPES: { value: Attribute['dataType']; label: string }[] = [
-  { value: 'text', label: 'Texte' }, { value: 'option', label: 'Option' }, { value: 'number', label: 'Nombre' },
+  { value: 'text', label: 'Texte' }, { value: 'option', label: 'Liste (choix simple)' }, { value: 'options', label: 'Liste (choix multiple)' }, { value: 'number', label: 'Nombre' },
   { value: 'boolean', label: 'Oui / non' }, { value: 'date', label: 'Date' }
 ]
 const typeName = (t: Attribute['dataType']) => DATA_TYPES.find((d) => d.value === t)!.label
@@ -21,7 +21,7 @@ const fail = (e: Error) => notifications.show({ color: 'red', message: e.message
 function useRefresh() {
   const queries = useQueryClient()
   return () => {
-    for (const key of ['locales', 'attributes', 'document-types', 'document-type', 'purges', 'product', 'category']) {
+    for (const key of ['locales', 'attributes', 'document-types', 'document-type', 'purges', 'product', 'category', 'options']) {
       queries.invalidateQueries({ queryKey: [key] })
     }
   }
@@ -115,7 +115,7 @@ function Attributes({ locale }: { locale: string }) {
       </Table>
       {visible.length > SHOWN && <Text size="sm" c="dimmed" ta="center">{visible.length - SHOWN} autres attributs : affinez la recherche.</Text>}
       {visible.length === 0 && <Text c="dimmed" ta="center">Aucun attribut</Text>}
-      {editing && <EditAttribute code={editing} onClose={() => setEditing(null)} />}
+      {editing && <EditAttribute code={editing} locale={locale} onClose={() => setEditing(null)} />}
       <NewAttribute opened={adding} locale={locale} onClose={add.close} />
     </Stack>
   )
@@ -153,20 +153,25 @@ function NewAttribute({ opened, locale, onClose }: { opened: boolean; locale: st
   )
 }
 
-function EditAttribute({ code, onClose }: { code: string; onClose: () => void }) {
+function EditAttribute({ code, locale, onClose }: { code: string; locale: string; onClose: () => void }) {
   const refresh = useRefresh()
   const { data: locales = [] } = useLocales()
   const { data: attributes = [] } = useAttributes()
   const [detail, setDetail] = useState<Schemas['AttributeDetail'] | null>(null)
   const [labels, setLabels] = useState<Record<string, string>>({})
   const [filterable, setFilterable] = useState(false)
+  const [rules, setRules] = useState<Rules>({})
   useEffect(() => {
     unwrap(api.GET('/attributes/{code}', { params: { path: { code } } })).then((a) => {
-      setDetail(a); setLabels(a.labels); setFilterable(a.filterable)
+      setDetail(a); setLabels(a.labels); setFilterable(a.filterable); setRules(a.rules)
     }, fail)
   }, [code])
   const save = useMutation({
-    mutationFn: () => unwrap(api.PATCH('/attributes/{code}', { params: { path: { code } }, body: { labels, filterable } })),
+    mutationFn: () => unwrap(api.PATCH('/attributes/{code}', { params: { path: { code } }, body: {
+      labels, filterable,
+      // Une règle vidée est envoyée à null : elle est retirée.
+      rules: Object.fromEntries((['maxLength', 'decimals', 'min', 'max'] as const).map((k) => [k, rules[k] ?? null]))
+    } })),
     onSuccess: () => { refresh(); onClose(); notifications.show({ color: 'green', message: 'Attribut enregistré' }) },
     onError: fail
   })
@@ -186,20 +191,34 @@ function EditAttribute({ code, onClose }: { code: string; onClose: () => void })
             {detail.types.length ? detail.types.map((t) => <Badge key={t} variant="outline" color="gray">{t}</Badge>)
               : <Text size="sm" c="dimmed">Porté par aucun type</Text>}
           </Group>
-          <Switch label="Filtrable (recherche et canaux)" checked={filterable} onChange={(e) => setFilterable(e.currentTarget.checked)}
-            description={filterable !== detail.filterable ? 'Les produits des types qui portent cet attribut seront réindexés.' : undefined} />
-          <Text fw={600} size="sm">Libellés</Text>
-          <ScrollArea.Autosize mah={320}>
-            <Stack gap={6}>
-              {locales.map((l) => (
-                <Group key={l.code} gap="sm" wrap="nowrap">
-                  <Text size="sm" ff="monospace" w={60}>{l.code}</Text>
-                  <TextInput style={{ flex: 1 }} size="xs" value={labels[l.code] ?? ''} aria-label={`Libellé ${l.code}`}
-                    onChange={(e) => setLabels({ ...labels, [l.code]: e.currentTarget.value })} />
-                </Group>
-              ))}
-            </Stack>
-          </ScrollArea.Autosize>
+          <Tabs defaultValue={isList(a) ? 'values' : 'general'} keepMounted={false}>
+            <Tabs.List>
+              <Tabs.Tab value="general">Général</Tabs.Tab>
+              <Tabs.Tab value="labels">Libellés</Tabs.Tab>
+              {isList(a) && <Tabs.Tab value="values">Valeurs</Tabs.Tab>}
+            </Tabs.List>
+            <Tabs.Panel value="general" pt="md">
+              <Stack>
+                <Switch label="Filtrable (recherche et canaux)" checked={filterable} onChange={(e) => setFilterable(e.currentTarget.checked)}
+                  description={filterable !== detail.filterable ? 'Les produits des types qui portent cet attribut seront réindexés.' : undefined} />
+                <RulesForm dataType={a.dataType} rules={rules} onChange={setRules} />
+              </Stack>
+            </Tabs.Panel>
+            <Tabs.Panel value="labels" pt="md">
+              <ScrollArea.Autosize mah={320}>
+                <Stack gap={6}>
+                  {locales.map((l) => (
+                    <Group key={l.code} gap="sm" wrap="nowrap">
+                      <Text size="sm" ff="monospace" w={60}>{l.code}</Text>
+                      <TextInput style={{ flex: 1 }} size="xs" value={labels[l.code] ?? ''} aria-label={`Libellé ${l.code}`}
+                        onChange={(e) => setLabels({ ...labels, [l.code]: e.currentTarget.value })} />
+                    </Group>
+                  ))}
+                </Stack>
+              </ScrollArea.Autosize>
+            </Tabs.Panel>
+            {isList(a) && <Tabs.Panel value="values" pt="md"><OptionsEditor attribute={code} locale={locale} /></Tabs.Panel>}
+          </Tabs>
           <Group justify="space-between">
             <Button color="red" variant="subtle" loading={remove.isPending}
               onClick={() => confirm(`Supprimer l'attribut « ${code} » ? Il sera retiré de ${detail.types.length} type(s), et ses valeurs effacées de tous les produits.`) && remove.mutate()}>
@@ -210,6 +229,84 @@ function EditAttribute({ code, onClose }: { code: string; onClose: () => void })
         </Stack>
       )}
     </Modal>
+  )
+}
+
+type Rules = Schemas['Attribute']['rules']
+
+/** Règles selon le type de données, comme dans l'ancien PIM. Elles valent pour les écritures suivantes. */
+function RulesForm({ dataType, rules, onChange }: { dataType: Attribute['dataType']; rules: Rules; onChange: (r: Rules) => void }) {
+  const num = (key: 'maxLength' | 'decimals' | 'min' | 'max', label: string, o: { min?: number; integer?: boolean } = {}) => (
+    <NumberInput label={label} value={typeof rules[key] === 'number' ? rules[key] : ''} min={o.min} allowDecimal={!o.integer}
+      decimalSeparator="," onChange={(v) => onChange({ ...rules, [key]: v === '' ? undefined : Number(v) })} />
+  )
+  const day = (key: 'min' | 'max', label: string) => (
+    <TextInput type="date" label={label} value={typeof rules[key] === 'string' ? rules[key] : ''}
+      onChange={(e) => onChange({ ...rules, [key]: e.currentTarget.value || undefined })} />
+  )
+  if (dataType === 'text') return <Group grow>{num('maxLength', 'Longueur maximale', { min: 1, integer: true })}</Group>
+  if (dataType === 'number') return <Group grow>{num('min', 'Minimum')}{num('max', 'Maximum')}{num('decimals', 'Décimales', { min: 0, integer: true })}</Group>
+  if (dataType === 'date') return <Group grow>{day('min', 'Au plus tôt')}{day('max', 'Au plus tard')}</Group>
+  return <Text size="sm" c="dimmed">Pas de règle pour ce type de données{isList({ dataType }) ? ' : seules les valeurs de la liste sont acceptées' : ''}.</Text>
+}
+
+/** Valeurs d'une liste : code (fixe), libellé dans la langue choisie, ordre ; une valeur supprimée quitte les fiches. */
+function OptionsEditor({ attribute, locale }: { attribute: string; locale: string }) {
+  const queries = useQueryClient()
+  const { data: options = [] } = useOptions(attribute)
+  const [form, setForm] = useState({ code: '', label: '' })
+  const [filter, setFilter] = useState('')
+  const reload = () => { queries.invalidateQueries({ queryKey: ['options', attribute] }); queries.invalidateQueries({ queryKey: ['purges'] }) }
+  const add = useMutation({
+    mutationFn: () => unwrap(api.POST('/attributes/{code}/options', { params: { path: { code: attribute } },
+      body: { code: form.code.trim(), labels: form.label ? { [locale]: form.label } : {} } })),
+    onSuccess: () => { reload(); setForm({ code: '', label: '' }) }, onError: fail
+  })
+  const patch = useMutation({
+    mutationFn: (v: { option: string; labels?: Record<string, string>; position?: number }) =>
+      unwrap(api.PATCH('/attributes/{code}/options/{option}', { params: { path: { code: attribute, option: v.option } }, body: { labels: v.labels, position: v.position } })),
+    onSuccess: reload, onError: fail
+  })
+  const remove = useMutation({
+    mutationFn: (option: string) => unwrap(api.DELETE('/attributes/{code}/options/{option}', { params: { path: { code: attribute, option } } })),
+    onSuccess: reload, onError: fail
+  })
+  const q = filter.toLowerCase()
+  const shown = options.map((o, i) => ({ o, i })).filter(({ o }) => !q || [o.code, ...Object.values(o.labels)].some((x) => x.toLowerCase().includes(q)))
+  return (
+    <Stack gap="xs">
+      {options.length > 20 && <TextInput size="xs" placeholder="Chercher une valeur" leftSection={<IconSearch size={14} />} value={filter} onChange={(e) => setFilter(e.currentTarget.value)} />}
+      <ScrollArea.Autosize mah={300}>
+        <Table verticalSpacing={2}>
+          <Table.Tbody>
+            {shown.slice(0, 200).map(({ o, i }) => (
+              <Table.Tr key={o.code}>
+                <Table.Td w={130}><Text size="xs" ff="monospace">{o.code}</Text></Table.Td>
+                <Table.Td>
+                  <TextInput size="xs" defaultValue={o.labels[locale] ?? ''} placeholder={`Libellé (${locale})`} aria-label={`Libellé de ${o.code}`}
+                    onBlur={(e) => e.currentTarget.value !== (o.labels[locale] ?? '') && patch.mutate({ option: o.code, labels: { ...o.labels, [locale]: e.currentTarget.value } })} />
+                </Table.Td>
+                <Table.Td w={100}>
+                  <Group gap={2} wrap="nowrap" justify="flex-end">
+                    <ActionIcon size="sm" variant="subtle" color="gray" disabled={i === 0} onClick={() => patch.mutate({ option: o.code, position: i })} aria-label={`Monter ${o.code}`}><IconArrowUp size={12} /></ActionIcon>
+                    <ActionIcon size="sm" variant="subtle" color="gray" disabled={i === options.length - 1} onClick={() => patch.mutate({ option: o.code, position: i + 2 })} aria-label={`Descendre ${o.code}`}><IconArrowDown size={12} /></ActionIcon>
+                    <ActionIcon size="sm" variant="subtle" color="red" aria-label={`Supprimer ${o.code}`}
+                      onClick={() => confirm(`Supprimer la valeur « ${o.code} » ? Elle sera effacée des fiches qui la portent.`) && remove.mutate(o.code)}><IconX size={12} /></ActionIcon>
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </ScrollArea.Autosize>
+      {shown.length > 200 && <Text size="xs" c="dimmed">{shown.length - 200} autres valeurs : affinez la recherche.</Text>}
+      {!options.length && <Text size="sm" c="dimmed">Aucune valeur : ajoutez-en pour que l'attribut puisse être rempli.</Text>}
+      <Group align="flex-end" gap="xs">
+        <TextInput size="xs" label="Nouvelle valeur (code)" value={form.code} onChange={(e) => setForm({ ...form, code: e.currentTarget.value })} />
+        <TextInput size="xs" label={`Libellé (${locale})`} value={form.label} onChange={(e) => setForm({ ...form, label: e.currentTarget.value })} />
+        <Button size="xs" disabled={!form.code.trim()} loading={add.isPending} onClick={() => add.mutate()}>Ajouter</Button>
+      </Group>
+    </Stack>
   )
 }
 
@@ -242,16 +339,29 @@ function Types({ locale }: { locale: string }) {
 
 const ROWS = 100
 
+type Draft = { code: string; label: string; labels: Record<string, string> }
+type CompletenessDraft = Draft & { attributes: string[] }
+
 function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string; onDeleted: () => void }) {
   const refresh = useRefresh()
   const type = useDocumentType(code)
   const { data: attributes = [] } = useAttributes()
   const [label, setLabel] = useState('')
   const [list, setList] = useState<string[]>([])
+  const [groupOf, setGroupOf] = useState<Record<string, string | null>>({})
+  const [groups, setGroups] = useState<Draft[]>([])
+  const [completeness, setCompleteness] = useState<CompletenessDraft[]>([])
   const [adding, setAdding] = useState<string | null>(null)
-  useEffect(() => {
-    if (type.data) { setLabel(type.data.labels[locale] ?? ''); setList(type.data.attributes.map((a) => a.code)) }
-  }, [type.data, locale])
+  // Brouillon repris de l'API ; les libellés des autres langues sont gardés tels quels.
+  const reset = () => {
+    const d = type.data!
+    setLabel(d.labels[locale] ?? '')
+    setList(d.attributes.map((a) => a.code))
+    setGroupOf(Object.fromEntries(d.attributes.map((a) => [a.code, a.group])))
+    setGroups(d.groups.map((g) => ({ code: g.code, labels: g.labels, label: g.labels[locale] ?? '' })))
+    setCompleteness(d.completeness.map((c) => ({ code: c.code, labels: c.labels, label: c.labels[locale] ?? '', attributes: c.attributes })))
+  }
+  useEffect(() => { if (type.data) reset() }, [type.data, locale])
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
   // Jusqu'à 2 000 attributs par type : la liste s'affiche par tranches, avec une recherche.
   const [filter, setFilter] = useState('')
@@ -266,17 +376,35 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     })
   }, [list, filter, byCode])
   const removed = type.data ? type.data.attributes.filter((a) => !list.includes(a.code)).map((a) => a.code) : []
-  const changed = type.data && (removed.length > 0 || list.join() !== type.data.attributes.map((a) => a.code).join()
-    || label !== (type.data.labels[locale] ?? ''))
+  const withLabel = (d: Draft) => ({ code: d.code, labels: { ...d.labels, [locale]: d.label } })
+  const body = () => ({
+    labels: { ...type.data!.labels, [locale]: label },
+    groups: groups.map(withLabel),
+    attributes: list.map((c) => ({ code: c, group: groups.some((g) => g.code === groupOf[c]) ? groupOf[c]! : null })),
+    completeness: completeness.map((c) => ({ ...withLabel(c), attributes: c.attributes.filter((a) => list.includes(a)) }))
+  })
+  const original = () => {
+    const d = type.data!
+    return {
+      labels: { ...d.labels, [locale]: d.labels[locale] ?? '' },
+      groups: d.groups.map((g) => ({ code: g.code, labels: { ...g.labels, [locale]: g.labels[locale] ?? '' } })),
+      attributes: d.attributes.map((a) => ({ code: a.code, group: a.group })),
+      completeness: d.completeness.map((c) => ({ code: c.code, labels: { ...c.labels, [locale]: c.labels[locale] ?? '' }, attributes: c.attributes }))
+    }
+  }
+  const changed = !!type.data && JSON.stringify(body()) !== JSON.stringify(original())
   const options = useMemo(() => {
     const taken = new Set(list)
     return attributes.filter((a) => !taken.has(a.code)).map((a) => ({ value: a.code, label: labelOf(a, locale) === a.code ? a.code : `${labelOf(a, locale)} (${a.code})` }))
   }, [attributes, list, locale])
+  const typeOptions = useMemo(() => list.map((c) => {
+    const a = byCode.get(c)
+    return { value: c, label: a && labelOf(a, locale) !== c ? `${labelOf(a, locale)} (${c})` : c }
+  }), [list, byCode, locale])
+  const groupData = groups.map((g) => ({ value: g.code, label: g.label || g.code }))
 
   const save = useMutation({
-    mutationFn: () => unwrap(api.PATCH('/document-types/{code}', { params: { path: { code } }, body: {
-      labels: { ...type.data!.labels, [locale]: label }, attributes: list
-    } })),
+    mutationFn: () => unwrap(api.PATCH('/document-types/{code}', { params: { path: { code } }, body: body() })),
     onSuccess: () => { refresh(); notifications.show({ color: 'green', message: 'Type enregistré' }) },
     onError: fail
   })
@@ -285,11 +413,11 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
     onSuccess: () => { refresh(); onDeleted(); notifications.show({ message: `Type « ${code} » supprimé` }) },
     onError: fail
   })
-  const move = (i: number, by: number) => {
-    const next = [...list]
+  const move = <T,>(items: T[], set: (x: T[]) => void, i: number, by: number) => {
+    const next = [...items]
     const [x] = next.splice(i, 1)
     next.splice(i + by, 0, x!)
-    setList(next)
+    set(next)
   }
   const submit = () => {
     if (removed.length && !confirm(`${removed.length} attribut(s) retiré(s) du type (${removed.slice(0, 5).join(', ')}${removed.length > 5 ? '…' : ''}) : leurs valeurs seront effacées des ${type.data!.kind === 'product' ? 'produits' : 'nœuds'} de ce type. Continuer ?`)) return
@@ -306,55 +434,120 @@ function TypeEditor({ code, locale, onDeleted }: { code: string; locale: string;
           <Badge variant="light">{type.data.kind === 'product' ? 'produits' : 'nœuds'}</Badge>
         </Group>
         <TextInput label={`Libellé (${locale})`} value={label} onChange={(e) => setLabel(e.currentTarget.value)} />
-        <Group align="flex-end">
-          <Select style={{ flex: 1 }} label={`Attributs (${list.length} / 2 000)`} placeholder="Ajouter un attribut" searchable limit={100}
-            data={options} value={adding} onChange={(v) => { if (v) { setList([...list, v]); setAdding(null) } }} />
-        </Group>
-        {list.length > ROWS && (
-          <TextInput placeholder="Chercher dans les attributs du type" leftSection={<IconSearch size={16} />} value={filter}
-            onChange={(e) => { setFilter(e.currentTarget.value); setShown(ROWS) }} />
-        )}
-        <ScrollArea.Autosize mah="50vh">
-          <Table striped verticalSpacing={4}>
-            <Table.Tbody>
-              {visible.slice(0, shown).map((c) => {
-                const a = byCode.get(c)
-                const i = position.get(c)!
-                return (
-                  <Table.Tr key={c}>
-                    <Table.Td w={40}><Text size="xs" c="dimmed">{i + 1}</Text></Table.Td>
-                    <Table.Td>{a ? labelOf(a, locale) : c}</Table.Td>
-                    <Table.Td><Text size="xs" ff="monospace" c="dimmed">{c}</Text></Table.Td>
-                    <Table.Td>{a && <Text size="xs">{typeName(a.dataType)}{a.localizable ? ', traduit' : ''}</Text>}</Table.Td>
-                    <Table.Td w={110}>
-                      <Group gap={2} justify="flex-end" wrap="nowrap">
-                        <ActionIcon variant="subtle" color="gray" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Monter ${c}`}><IconArrowUp size={14} /></ActionIcon>
-                        <ActionIcon variant="subtle" color="gray" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label={`Descendre ${c}`}><IconArrowDown size={14} /></ActionIcon>
-                        <ActionIcon variant="subtle" color="red" onClick={() => setList(list.filter((x) => x !== c))} aria-label={`Retirer ${c}`}><IconX size={14} /></ActionIcon>
-                      </Group>
-                    </Table.Td>
-                  </Table.Tr>
-                )
-              })}
-            </Table.Tbody>
-          </Table>
-        </ScrollArea.Autosize>
-        {visible.length > shown && (
-          <Group justify="center">
-            <Button variant="light" size="xs" onClick={() => setShown(shown + ROWS)}>Afficher plus ({visible.length - shown} restants)</Button>
-          </Group>
-        )}
-        {removed.length > 0 && <Text size="sm" c="orange">{removed.length} attribut(s) retiré(s) : leurs valeurs seront effacées à l'enregistrement.</Text>}
+        <Tabs defaultValue="attributes">
+          <Tabs.List>
+            <Tabs.Tab value="attributes">Attributs ({list.length})</Tabs.Tab>
+            <Tabs.Tab value="groups">Groupes ({groups.length})</Tabs.Tab>
+            <Tabs.Tab value="completeness">Complétudes ({completeness.length})</Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value="attributes" pt="md">
+            <Stack>
+              <Select label={`Attributs (${list.length} / 2 000)`} placeholder="Ajouter un attribut" searchable limit={100}
+                data={options} value={adding} onChange={(v) => { if (v) { setList([...list, v]); setAdding(null) } }} />
+              {list.length > ROWS && (
+                <TextInput placeholder="Chercher dans les attributs du type" leftSection={<IconSearch size={16} />} value={filter}
+                  onChange={(e) => { setFilter(e.currentTarget.value); setShown(ROWS) }} />
+              )}
+              <ScrollArea.Autosize mah="50vh">
+                <Table striped verticalSpacing={4}>
+                  <Table.Tbody>
+                    {visible.slice(0, shown).map((c) => {
+                      const a = byCode.get(c)
+                      const i = position.get(c)!
+                      return (
+                        <Table.Tr key={c}>
+                          <Table.Td w={40}><Text size="xs" c="dimmed">{i + 1}</Text></Table.Td>
+                          <Table.Td>{a ? labelOf(a, locale) : c}</Table.Td>
+                          <Table.Td><Text size="xs" ff="monospace" c="dimmed">{c}</Text></Table.Td>
+                          <Table.Td>{a && <Text size="xs">{typeName(a.dataType)}{a.localizable ? ', traduit' : ''}</Text>}</Table.Td>
+                          <Table.Td w={170}>
+                            {groups.length > 0 && <Select size="xs" data={groupData} value={groupOf[c] ?? null} clearable placeholder="Sans groupe"
+                              aria-label={`Groupe de ${c}`} onChange={(g) => setGroupOf({ ...groupOf, [c]: g })} />}
+                          </Table.Td>
+                          <Table.Td w={110}>
+                            <Group gap={2} justify="flex-end" wrap="nowrap">
+                              <ActionIcon variant="subtle" color="gray" disabled={i === 0} onClick={() => move(list, setList, i, -1)} aria-label={`Monter ${c}`}><IconArrowUp size={14} /></ActionIcon>
+                              <ActionIcon variant="subtle" color="gray" disabled={i === list.length - 1} onClick={() => move(list, setList, i, 1)} aria-label={`Descendre ${c}`}><IconArrowDown size={14} /></ActionIcon>
+                              <ActionIcon variant="subtle" color="red" onClick={() => setList(list.filter((x) => x !== c))} aria-label={`Retirer ${c}`}><IconX size={14} /></ActionIcon>
+                            </Group>
+                          </Table.Td>
+                        </Table.Tr>
+                      )
+                    })}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea.Autosize>
+              {visible.length > shown && (
+                <Group justify="center">
+                  <Button variant="light" size="xs" onClick={() => setShown(shown + ROWS)}>Afficher plus ({visible.length - shown} restants)</Button>
+                </Group>
+              )}
+              {removed.length > 0 && <Text size="sm" c="orange">{removed.length} attribut(s) retiré(s) : leurs valeurs seront effacées à l'enregistrement.</Text>}
+            </Stack>
+          </Tabs.Panel>
+          <Tabs.Panel value="groups" pt="md">
+            <Stack gap="xs">
+              <Text size="sm" c="dimmed">Sections de la fiche, dans cet ordre. Un groupe supprimé laisse ses attributs sans groupe.</Text>
+              {groups.map((g, i) => (
+                <Group key={g.code} gap="xs" wrap="nowrap">
+                  <Text size="xs" ff="monospace" w={130}>{g.code}</Text>
+                  <TextInput size="xs" style={{ flex: 1 }} value={g.label} placeholder={`Libellé (${locale})`} aria-label={`Libellé du groupe ${g.code}`}
+                    onChange={(e) => setGroups(groups.map((x) => (x.code === g.code ? { ...x, label: e.currentTarget.value } : x)))} />
+                  <ActionIcon variant="subtle" color="gray" disabled={i === 0} onClick={() => move(groups, setGroups, i, -1)} aria-label={`Monter le groupe ${g.code}`}><IconArrowUp size={14} /></ActionIcon>
+                  <ActionIcon variant="subtle" color="gray" disabled={i === groups.length - 1} onClick={() => move(groups, setGroups, i, 1)} aria-label={`Descendre le groupe ${g.code}`}><IconArrowDown size={14} /></ActionIcon>
+                  <ActionIcon variant="subtle" color="red" onClick={() => setGroups(groups.filter((x) => x.code !== g.code))} aria-label={`Supprimer le groupe ${g.code}`}><IconX size={14} /></ActionIcon>
+                </Group>
+              ))}
+              <NewItem what="groupe" taken={groups.map((g) => g.code)} locale={locale}
+                onAdd={(d) => setGroups([...groups, { ...d, labels: {} }])} />
+            </Stack>
+          </Tabs.Panel>
+          <Tabs.Panel value="completeness" pt="md">
+            <Stack gap="sm">
+              <Text size="sm" c="dimmed">Chaque complétude liste les attributs à remplir ; un produit reçoit un taux par langue, filtrable dans la recherche.</Text>
+              {completeness.map((c) => (
+                <Card key={c.code} withBorder p="sm">
+                  <Group gap="xs" wrap="nowrap" mb="xs">
+                    <Text size="xs" ff="monospace" w={130}>{c.code}</Text>
+                    <TextInput size="xs" style={{ flex: 1 }} value={c.label} placeholder={`Libellé (${locale})`} aria-label={`Libellé de la complétude ${c.code}`}
+                      onChange={(e) => setCompleteness(completeness.map((x) => (x.code === c.code ? { ...x, label: e.currentTarget.value } : x)))} />
+                    <ActionIcon variant="subtle" color="red" onClick={() => setCompleteness(completeness.filter((x) => x.code !== c.code))} aria-label={`Supprimer la complétude ${c.code}`}><IconX size={14} /></ActionIcon>
+                  </Group>
+                  <MultiSelect size="xs" searchable limit={100} data={typeOptions} value={c.attributes.filter((a) => list.includes(a))}
+                    placeholder="Attributs à remplir" aria-label={`Attributs de la complétude ${c.code}`}
+                    onChange={(v) => setCompleteness(completeness.map((x) => (x.code === c.code ? { ...x, attributes: v } : x)))} />
+                </Card>
+              ))}
+              <NewItem what="complétude" taken={completeness.map((c) => c.code)} locale={locale}
+                onAdd={(d) => setCompleteness([...completeness, { ...d, labels: {}, attributes: [] }])} />
+            </Stack>
+          </Tabs.Panel>
+        </Tabs>
         <Group justify="space-between">
           <Button color="red" variant="subtle" loading={remove.isPending}
             onClick={() => confirm(`Supprimer le type « ${code} » ? Il ne doit porter aucun produit ni nœud.`) && remove.mutate()}>Supprimer</Button>
           <Group>
-            <Button variant="default" disabled={!changed} onClick={() => { setList(type.data!.attributes.map((a) => a.code)); setLabel(type.data!.labels[locale] ?? '') }}>Annuler</Button>
+            <Button variant="default" disabled={!changed} onClick={reset}>Annuler</Button>
             <Button loading={save.isPending} disabled={!changed} onClick={submit}>Enregistrer</Button>
           </Group>
         </Group>
       </Stack>
     </Card>
+  )
+}
+
+/** Ajout d'un groupe ou d'une complétude au brouillon (enregistré avec le type). */
+function NewItem({ what, taken, locale, onAdd }: { what: 'groupe' | 'complétude'; taken: string[]; locale: string; onAdd: (d: { code: string; label: string }) => void }) {
+  const [code, setCode] = useState('')
+  const [label, setLabel] = useState('')
+  const valid = /^[A-Za-z][A-Za-z0-9_]{0,99}$/.test(code) && !taken.includes(code)
+  return (
+    <Group align="flex-end" gap="xs">
+      <TextInput size="xs" label={`${what === 'groupe' ? 'Nouveau groupe' : 'Nouvelle complétude'} (code)`} value={code} onChange={(e) => setCode(e.currentTarget.value)}
+        error={code && !valid ? (taken.includes(code) ? 'déjà pris' : 'lettres, chiffres et _') : undefined} />
+      <TextInput size="xs" label={`Libellé (${locale})`} value={label} onChange={(e) => setLabel(e.currentTarget.value)} />
+      <Button size="xs" variant="light" disabled={!valid} onClick={() => { onAdd({ code, label }); setCode(''); setLabel('') }}>Ajouter</Button>
+    </Group>
   )
 }
 

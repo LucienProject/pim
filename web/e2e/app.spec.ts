@@ -61,7 +61,7 @@ test('recherche par branche, fiche produit, modification enregistrée', async ({
 test("conflit : la fiche a changé entre la lecture et l'enregistrement", async ({ page }) => {
   await login(page)
   await page.goto('/products/SKU-00000010')
-  await page.getByRole('textbox', { name: 'color' }).fill('violet')
+  await choose(page, 'color', 'purple', 'purple') // liste de valeurs : choix dans la liste
   // Quelqu'un d'autre enregistre entre-temps.
   expect((await api(page, 'PATCH', '/products/SKU-00000010', { values: { color: 'orange' } })).ok()).toBe(true)
   await page.getByRole('button', { name: 'Enregistrer' }).click()
@@ -246,4 +246,87 @@ test('invitation : un lecteur rejoint l’espace et ne peut que consulter', asyn
   page.once('dialog', (d) => d.accept())
   await row.getByRole('button', { name: 'Retirer' }).click()
   await expect(page.getByText(email)).toHaveCount(0)
+})
+
+test('modèle enrichi : liste à choix multiple, groupe, complétude jusqu’à 100 %', async ({ page }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Modèle' }).click()
+  // Une place parmi les 10 000 attributs du client de démonstration.
+  await page.getByPlaceholder('Chercher par code ou libellé').fill('attr_9999')
+  await page.getByRole('cell', { name: 'attr_9999', exact: true }).click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click()
+  await expect(page.getByText('Attribut « attr_9999 » supprimé')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Nouvel attribut' }).click()
+  const create = page.getByRole('dialog', { name: 'Nouvel attribut' })
+  await create.getByLabel('Code').fill('matiere')
+  await create.getByLabel('Libellé (fr_FR)').fill('Matière')
+  await choose(page, 'Type de données', 'multiple', 'Liste (choix multiple)')
+  await create.getByRole('button', { name: 'Créer' }).click()
+  await expect(page.getByText('Attribut « matiere » créé')).toBeVisible()
+  await page.getByPlaceholder('Chercher par code ou libellé').fill('matiere')
+  await page.getByRole('cell', { name: 'matiere', exact: true }).click()
+  const edit = page.getByRole('dialog')
+  for (const [code, label] of [['cuir', 'Cuir'], ['coton', 'Coton']] as const) {
+    await edit.getByLabel('Nouvelle valeur (code)').fill(code)
+    await edit.getByLabel('Libellé (fr_FR)', { exact: true }).last().fill(label)
+    await edit.getByRole('button', { name: 'Ajouter' }).click()
+    await expect(edit.getByText(code, { exact: true })).toBeVisible()
+  }
+  await shot(page, '12-valeurs')
+  await page.keyboard.press('Escape')
+
+  // Un type « Paniers » : couleur et matière, un groupe, une complétude « Web ».
+  await page.getByRole('tab', { name: 'Types de document' }).click()
+  await page.getByRole('button', { name: 'Nouveau type' }).click()
+  const newType = page.getByRole('dialog', { name: 'Nouveau type de document' })
+  await newType.getByLabel('Code').fill('paniers')
+  await newType.getByLabel('Libellé (fr_FR)').fill('Paniers')
+  await newType.getByRole('button', { name: 'Créer' }).click()
+  await expect(page.getByRole('heading', { name: 'paniers' })).toBeVisible()
+  await choose(page, /^Attributs \(/, 'color', /^color$/)
+  await choose(page, /^Attributs \(/, 'matiere', 'Matière (matiere)')
+  await page.getByRole('tab', { name: /^Groupes/ }).click()
+  const groupsPanel = page.getByRole('tabpanel', { name: /^Groupes/ })
+  await groupsPanel.getByLabel('Nouveau groupe (code)').fill('composition')
+  await groupsPanel.getByLabel('Libellé (fr_FR)').fill('Composition')
+  await groupsPanel.getByRole('button', { name: 'Ajouter' }).click()
+  await page.getByRole('tab', { name: /^Attributs \(/ }).click()
+  await choose(page, 'Groupe de matiere', 'Composition', 'Composition')
+  await page.getByRole('tab', { name: /^Complétudes/ }).click()
+  const completenessPanel = page.getByRole('tabpanel', { name: /^Complétudes/ })
+  await completenessPanel.getByLabel('Nouvelle complétude (code)').fill('web')
+  await completenessPanel.getByLabel('Libellé (fr_FR)').fill('Web')
+  await completenessPanel.getByRole('button', { name: 'Ajouter' }).click()
+  const attrs = page.getByRole('combobox', { name: 'Attributs de la complétude web' })
+  for (const option of [/^color$/, 'Matière (matiere)']) {
+    await attrs.click()
+    await page.getByRole('option', { name: option }).click()
+  }
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Type enregistré')).toBeVisible()
+  await shot(page, '13-completude')
+
+  // Une fiche à moitié remplie, complétée dans l'interface.
+  expect((await api(page, 'POST', '/products', { code: 'PAN-1', type: 'paniers', values: { color: 'red' } })).status()).toBe(201)
+  await page.goto('/products/PAN-1')
+  await expect(page.getByText('Web 50 %')).toBeVisible()
+  await page.getByText(/^Tous \(/).click() // la fiche montre d'abord les attributs renseignés
+  await expect(page.getByText('Composition', { exact: true })).toBeVisible()
+  const matiere = page.getByRole('combobox', { name: 'matiere' })
+  await matiere.click()
+  await page.getByRole('option', { name: 'Cuir' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText('Web 100 %')).toBeVisible()
+  await shot(page, '14-fiche-groupes')
+
+  // La recherche filtre sur la complétude.
+  await page.goto('/products?type=paniers&completeness=web&min=100')
+  await expect(page.getByRole('link', { name: 'PAN-1' })).toBeVisible()
+
+  expect((await api(page, 'DELETE', '/products/PAN-1')).status()).toBe(204)
+  expect((await api(page, 'DELETE', '/document-types/paniers')).status()).toBe(204)
 })

@@ -130,7 +130,7 @@ function NodePanel({ code, onDeleted }: { code: string; onDeleted: () => void })
             <Text fw={600}>Attributs du nœud <Badge variant="light" ml={4}>{type.data.code}</Badge></Text>
             <Select size="xs" w={140} value={locale} onChange={(v) => v && setLocale(v)} allowDeselect={false} data={locales.map((l) => l.code)} aria-label="Langue" />
           </Group>
-          <AttributeEditor attributes={type.data.attributes} stored={{ values: node.data.values ?? {}, translations: node.data.translations ?? {} }}
+          <AttributeEditor attributes={type.data.attributes} groups={type.data.groups} readOnly={!admin} stored={{ values: node.data.values ?? {}, translations: node.data.translations ?? {} }}
             edits={edits} locale={locale} onEdit={(key, v) => setEdits((e) => ({ ...e, [key]: v }))} />
         </Card>
       )}

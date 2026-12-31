@@ -278,6 +278,7 @@ test("une classification dynamique de plus de 1 000 produits bloque l'export", a
 
 test("deux indexeurs simultanés vident l'outbox sans perte et le mapping reste fixe", async () => {
   const ids = await withTenant(t1, async (c) => (await c.query<{ id: number }>('SELECT id FROM product ORDER BY id LIMIT 40')).rows.map((r) => r.id))
+  await withTenant(t1, (c) => c.query(`INSERT INTO attribute_option (attribute_id, code) VALUES ($1, 'opt_unique')`, [A.brand]))
   await Promise.all(ids.map((id) => updateProduct(t1, id, 'test', [{ attributeId: A.brand, value: 'opt_unique' }])))
   await Promise.all([drainOutbox(t1), drainOutbox(t1)])
   const r = await es('POST', `/${t1.index}/_count`, { query: { term: { 'f.a2': 'opt_unique' } } })

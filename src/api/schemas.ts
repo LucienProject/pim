@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import type { CodeFilter } from '../filter.ts'
 
-export const Value = z.union([z.string(), z.number(), z.boolean()])
+export const Value = z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).describe('choix multiple : codes de la liste')])
 const values = {
   /** Valeurs non traduites, par code d'attribut. null efface. */
   values: z.record(z.string(), Value.nullable()).optional(),
@@ -27,6 +27,10 @@ export const Filter: z.ZodType<CodeFilter> = z.lazy(() => z.union([
   z.strictObject({ not: Filter }),
   z.strictObject({ type: z.string() }),
   z.strictObject({ category: z.string() }),
+  z.strictObject({
+    completeness: z.string(), type: z.string(), locale: z.string(),
+    min: z.number().min(0).max(100).optional(), max: z.number().min(0).max(100).optional()
+  }).describe('taux d’une complétude du type, en pourcentage, dans une langue'),
   z.strictObject({ ...attr, op: z.literal('eq'), value: Value }),
   z.strictObject({ ...attr, op: z.literal('in'), value: z.array(Value) }),
   z.strictObject({ ...attr, op: z.literal('between'), min: Value.optional(), max: Value.optional() }),
@@ -51,23 +55,41 @@ export const ExportStart = z.strictObject({
 })
 
 // ---- Modèle de données ----
-const dataType = z.enum(['text', 'option', 'number', 'boolean', 'date'])
+const dataType = z.enum(['text', 'option', 'options', 'number', 'boolean', 'date']).describe('options = choix multiple dans une liste')
 const kind = z.enum(['product', 'category'])
 const Labels = z.record(z.string(), z.string().max(255)).describe('libellé par code de langue')
+const bound = z.union([z.number(), z.string()]).nullable().optional()
+export const Rules = z.strictObject({
+  maxLength: z.number().int().min(1).nullable().optional().describe('texte'),
+  decimals: z.number().int().min(0).max(10).nullable().optional().describe('nombre'),
+  min: bound.describe('nombre, ou date AAAA-MM-JJ'), max: bound.describe('nombre, ou date AAAA-MM-JJ')
+}).describe('règles de validation, selon le type de données')
+export const Option = z.object({ code: z.string(), labels: Labels })
+export const OptionCreate = z.strictObject({ code: z.string(), labels: Labels.optional(), position: z.number().int().min(1).optional() })
+export const OptionPatch = z.strictObject({ labels: Labels.optional(), position: z.number().int().min(1).optional().describe('rang, 1 = première') })
+const Group = z.strictObject({ code: z.string(), labels: Labels.optional() })
+const CompletenessInput = z.strictObject({ code: z.string(), labels: Labels.optional(), attributes: z.array(z.string()) })
+const AttributeEntry = z.union([z.string(), z.strictObject({ code: z.string(), group: z.string().nullable().optional() })])
+  .describe('code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe)')
 export const LocaleCreate = z.strictObject({ code: z.string(), fallback: z.string().nullable().optional() })
 export const LocalePatch = z.strictObject({ fallback: z.string().nullable().optional() })
 export const AttributeCreate = z.strictObject({
   code: z.string(), dataType, localizable: z.boolean().optional(), filterable: z.boolean().optional(), labels: Labels.optional(),
-  types: z.array(z.string()).optional().describe('types de document qui portent l’attribut dès sa création')
+  rules: Rules.optional(),
+  types: z.array(z.string()).optional().describe('types de document qui portent l’attribut dès sa création'),
+  options: z.array(z.strictObject({ code: z.string(), labels: Labels.optional() })).max(10_000).optional().describe('valeurs de la liste (option, options)')
 })
-export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional() })
+export const AttributePatch = z.strictObject({ labels: Labels.optional(), filterable: z.boolean().optional(), rules: Rules.optional() })
 export const DocumentTypeCreate = z.strictObject({
-  code: z.string(), kind: kind.optional(), labels: Labels.optional(), attributes: z.array(z.string()).max(2000).optional()
+  code: z.string(), kind: kind.optional(), labels: Labels.optional(), groups: z.array(Group).optional(),
+  attributes: z.array(AttributeEntry).max(2000).optional(), completeness: z.array(CompletenessInput).optional()
 })
 export const DocumentTypePatch = z.strictObject({
   labels: Labels.optional(),
-  attributes: z.array(z.string()).max(2000).optional()
-    .describe('liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan')
+  groups: z.array(Group).optional().describe('liste complète et ordonnée : un groupe absent est supprimé, ses attributs restent sans groupe'),
+  attributes: z.array(AttributeEntry).max(2000).optional()
+    .describe('liste complète et ordonnée : un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan'),
+  completeness: z.array(CompletenessInput).optional().describe('liste complète et ordonnée des complétudes du type')
 })
 
 // ---- Utilisateurs ----
@@ -124,7 +146,9 @@ const date = z.string().describe('date ISO 8601')
 
 export const Product = z.object({
   code: z.string(), type: z.string(), category: z.string().nullable(), categoryPath: z.string().nullable(),
-  version: z.number().int(), updatedAt: date, values: storedValues, translations: storedTranslations
+  version: z.number().int(), updatedAt: date, values: storedValues, translations: storedTranslations,
+  completeness: z.record(z.string(), z.record(z.string(), z.object({ percent: z.number().int(), missing: z.array(z.string()) })))
+    .describe('par complétude puis par langue : pourcentage rempli et attributs manquants')
 })
 export const SearchResult = z.object({
   total: z.number().int(),
@@ -133,9 +157,15 @@ export const SearchResult = z.object({
 })
 export const Locale = z.object({ code: z.string(), fallback: z.string().nullable() })
 export const DocumentTypeSummary = z.object({ code: z.string(), kind, labels: Labels, attributes: z.number().int() })
-export const Attribute = z.object({ code: z.string(), dataType, localizable: z.boolean(), filterable: z.boolean(), labels: Labels })
+const StoredRules = z.object({ maxLength: z.number().int().optional(), decimals: z.number().int().optional(), min: z.union([z.number(), z.string()]).optional(), max: z.union([z.number(), z.string()]).optional() })
+export const Attribute = z.object({ code: z.string(), dataType, localizable: z.boolean(), filterable: z.boolean(), labels: Labels, rules: StoredRules })
 export const AttributeDetail = Attribute.extend({ types: z.array(z.string()) })
-export const DocumentType = z.object({ code: z.string(), kind, labels: Labels, attributes: z.array(Attribute) })
+export const DocumentType = z.object({
+  code: z.string(), kind, labels: Labels,
+  groups: z.array(z.object({ code: z.string(), labels: Labels })),
+  completeness: z.array(z.object({ code: z.string(), labels: Labels, attributes: z.array(z.string()) })),
+  attributes: z.array(Attribute.extend({ group: z.string().nullable() }))
+})
 export const Purge = z.object({
   id: z.number().int(), description: z.string(), status: z.enum(['pending', 'done', 'failed']),
   touched: z.number().int().describe('produits modifiés'), error: z.string().nullable(), createdAt: date, finishedAt: date.nullable()

@@ -2,14 +2,27 @@
 import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
-import { loadModel, type DataType, type Model } from './model.ts'
+import { loadModel, type DataType, type Model, type Rules } from './model.ts'
 
 export type Labels = Record<string, string>
 export type LocaleView = { code: string; fallback: string | null }
-export type AttributeView = { code: string; dataType: DataType; localizable: boolean; filterable: boolean; labels: Labels }
-export type DocumentTypeView = { code: string; kind: 'product' | 'category'; labels: Labels; attributes: AttributeView[] }
+export type AttributeView = { code: string; dataType: DataType; localizable: boolean; filterable: boolean; labels: Labels; rules: Rules }
+/** Attribut tel que le porte un type : avec son groupe (section de la fiche). */
+export type TypeAttributeView = AttributeView & { group: string | null }
+export type GroupView = { code: string; labels: Labels }
+export type CompletenessView = { code: string; labels: Labels; attributes: string[] }
+export type DocumentTypeView = {
+  code: string; kind: 'product' | 'category'; labels: Labels
+  groups: GroupView[]; completeness: CompletenessView[]; attributes: TypeAttributeView[]
+}
+export type OptionView = { code: string; labels: Labels }
+/** En entrée, les libellés sont facultatifs. */
+type Labelled = { code: string; labels?: Labels }
+/** Règles telles que reçues : une règle à null est retirée. */
+export type RulesInput = { [K in keyof Rules]?: Rules[K] | null }
 
-const ATTRIBUTE = `a.code, a.data_type AS "dataType", a.localizable, a.filterable, a.labels`
+const ATTRIBUTE = `a.code, a.data_type AS "dataType", a.localizable, a.filterable, a.labels, a.rules`
+const LISTS = new Set<DataType>(['option', 'options'])
 const CODE = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
 const LOCALE_CODE = /^[a-z]{2,3}(_[A-Z][A-Za-z0-9]{1,7})?$/
 /** Noms de colonnes réservés par l'import : un attribut ne peut pas les porter. */
@@ -36,10 +49,18 @@ async function readType(c: pg.ClientBase, code: string): Promise<DocumentTypeVie
   const { rows: [d] } = await c.query<{ id: number; code: string; kind: 'product' | 'category'; labels: Labels }>(
     'SELECT id, code, kind, labels FROM document_type WHERE code = $1', [code])
   if (!d) throw new NotFoundError(`type de document « ${code} » introuvable`)
-  const { rows } = await c.query<AttributeView>(
-    `SELECT ${ATTRIBUTE} FROM document_type_attribute t
-     JOIN attribute a ON a.id = t.attribute_id WHERE t.document_type_id = $1 ORDER BY t.position, a.id`, [d.id])
-  return { code: d.code, kind: d.kind, labels: d.labels, attributes: rows }
+  const { rows } = await c.query<TypeAttributeView>(
+    `SELECT ${ATTRIBUTE}, g.code AS "group" FROM document_type_attribute t
+     JOIN attribute a ON a.id = t.attribute_id LEFT JOIN attribute_group g ON g.id = t.group_id
+     WHERE t.document_type_id = $1 ORDER BY t.position, a.id`, [d.id])
+  const groups = await c.query<GroupView>('SELECT code, labels FROM attribute_group WHERE document_type_id = $1 ORDER BY position, id', [d.id])
+  const completeness = await c.query<CompletenessView>(
+    `SELECT c.code, c.labels, array(
+       SELECT a.code FROM completeness_attribute ca JOIN attribute a ON a.id = ca.attribute_id
+       JOIN document_type_attribute t ON t.document_type_id = ca.document_type_id AND t.attribute_id = ca.attribute_id
+       WHERE ca.completeness_id = c.id ORDER BY t.position, a.id) AS attributes
+     FROM completeness c WHERE c.document_type_id = $1 ORDER BY c.position, c.id`, [d.id])
+  return { code: d.code, kind: d.kind, labels: d.labels, groups: groups.rows, completeness: completeness.rows, attributes: rows }
 }
 
 /** Attributs du client par pages, dans l'ordre de création. */
@@ -75,6 +96,8 @@ export async function createLocale(t: Tenant, input: { code: string; fallback?: 
     if (model.byCode.locales.has(input.code)) throw new ConflictError(`la langue « ${input.code} » existe déjà`)
     const fallback = fallbackOf(model, input.code, input.fallback ?? null)
     await c.query('INSERT INTO locale (code, fallback_id) VALUES ($1, $2)', [input.code, fallback])
+    // Une langue de plus, un taux de complétude de plus par produit : les types qui en ont sont réindexés.
+    await c.query('INSERT INTO outbox (product_id) SELECT id FROM product WHERE document_type_id IN (SELECT document_type_id FROM completeness)')
     return { code: input.code, fallback: input.fallback ?? null }
   })
 }
@@ -124,11 +147,13 @@ function fallbackOf(model: Model, code: string, fallback: string | null): number
 // ---- Attributs ----
 
 export type AttributeInput = {
-  code: string; dataType: DataType; localizable?: boolean; filterable?: boolean; labels?: Labels
+  code: string; dataType: DataType; localizable?: boolean; filterable?: boolean; labels?: Labels; rules?: RulesInput
   /** Types de document qui portent l'attribut dès sa création, en dernière position. */
   types?: string[]
+  /** Valeurs de la liste (option, options), dans l'ordre. */
+  options?: Labelled[]
 }
-export type AttributePatch = { labels?: Labels; filterable?: boolean }
+export type AttributePatch = { labels?: Labels; filterable?: boolean; rules?: RulesInput }
 
 export async function createAttribute(t: Tenant, input: AttributeInput): Promise<AttributeView & { types: string[] }> {
   return editModel(t, async (c, model) => {
@@ -137,14 +162,21 @@ export async function createAttribute(t: Tenant, input: AttributeInput): Promise
     if ([...model.byCode.attributes.keys()].some((k) => k.toLowerCase() === input.code.toLowerCase())) {
       throw new ConflictError(`l'attribut « ${input.code} » existe déjà`)
     }
+    // Une valeur de liste ne se traduit pas : ce sont ses libellés qui le sont.
+    if (LISTS.has(input.dataType) && input.localizable) throw new InvalidError('une liste de valeurs ne se traduit pas : traduisez les libellés de ses valeurs')
+    if (!LISTS.has(input.dataType) && input.options?.length) throw new InvalidError(`liste de valeurs sans objet pour le type ${input.dataType}`)
+    const rules = rulesOf(input.dataType, input.rules ?? {})
     const types = (input.types ?? []).map((code) => {
       const d = model.byCode.types.get(code)
       if (!d) throw new InvalidError(`type de document « ${code} » inconnu`)
       return d
     })
     const { rows: [a] } = await c.query<{ id: number }>(
-      'INSERT INTO attribute (code, data_type, localizable, filterable, labels) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-      [input.code, input.dataType, input.localizable ?? false, input.filterable ?? false, labelsOf(model, input.labels ?? {})])
+      'INSERT INTO attribute (code, data_type, localizable, filterable, labels, rules) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+      [input.code, input.dataType, input.localizable ?? false, input.filterable ?? false, labelsOf(model, input.labels ?? {}), rules])
+    const options = input.options ?? []
+    if (new Set(options.map((o) => o.code)).size !== options.length) throw new InvalidError('une valeur apparaît deux fois dans la liste')
+    for (const [i, o] of options.entries()) await insertOption(c, model, a!.id, o, i + 1)
     for (const type of types) {
       await c.query(
         `INSERT INTO document_type_attribute (document_type_id, attribute_id, position)
@@ -163,6 +195,8 @@ export async function patchAttribute(t: Tenant, code: string, patch: AttributePa
     const a = model.byCode.attributes.get(code)
     if (!a) throw new NotFoundError(`attribut « ${code} » introuvable`)
     if (patch.labels) await c.query('UPDATE attribute SET labels = $2 WHERE id = $1', [a.id, labelsOf(model, patch.labels)])
+    // De nouvelles règles valent pour les écritures suivantes ; les valeurs déjà saisies ne sont pas revérifiées.
+    if (patch.rules) await c.query('UPDATE attribute SET rules = $2 WHERE id = $1', [a.id, rulesOf(a.data_type, patch.rules)])
     let reindexed = 0
     if (patch.filterable !== undefined && patch.filterable !== a.filterable) {
       await c.query('UPDATE attribute SET filterable = $2 WHERE id = $1', [a.id, patch.filterable])
@@ -183,33 +217,119 @@ export async function deleteAttribute(t: Tenant, code: string): Promise<void> {
     await assertUnfiltered(c, 'attr', a.id, `l'attribut « ${code} »`)
     const types = [...model.typeAttributes].filter(([, set]) => set.has(a.id)).map(([id]) => id)
     for (const typeId of types) await queueAttributePurge(c, model, a.id, typeId, `« ${code} » supprimé`)
+    await reindexCompleteness(c, model, types, [a.id])
     await c.query('DELETE FROM document_type_attribute WHERE attribute_id = $1', [a.id])
     await c.query('DELETE FROM attribute WHERE id = $1', [a.id])
   })
 }
 
+// ---- Valeurs d'une liste ----
+// Les produits stockent le code de la valeur : un libellé se renomme librement ; une valeur supprimée est
+// effacée des fiches en arrière-plan, comme un attribut retiré.
+
+export async function listOptions(t: Tenant, attribute: string): Promise<OptionView[]> {
+  return withTenant(t, async (c) => {
+    const a = listAttribute(await loadModel(c), attribute)
+    return (await c.query<OptionView>('SELECT code, labels FROM attribute_option WHERE attribute_id = $1 ORDER BY position, id', [a.id])).rows
+  })
+}
+
+/** Ajoute une valeur, en dernier ou à la position donnée (1 = première). */
+export async function createOption(t: Tenant, attribute: string, input: Labelled & { position?: number }): Promise<OptionView> {
+  return editModel(t, async (c, model) => {
+    const a = listAttribute(model, attribute)
+    if (a.options!.has(input.code)) throw new ConflictError(`la valeur « ${input.code} » existe déjà dans « ${attribute} »`)
+    const { rows: pending } = await c.query(
+      `SELECT 1 FROM value_purge WHERE status = 'pending' AND attribute_id = $1 AND option_code = $2 LIMIT 1`, [a.id, input.code])
+    if (pending.length) throw new ConflictError(`effacement de l'ancienne valeur « ${input.code} » en cours : réessayez une fois terminé`)
+    const { rows: [last] } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM attribute_option WHERE attribute_id = $1', [a.id])
+    await insertOption(c, model, a.id, input, last!.n + 1)
+    if (input.position !== undefined) await moveOption(c, a.id, input.code, input.position)
+    return { code: input.code, labels: labelsOf(model, input.labels ?? {}) }
+  })
+}
+
+export async function patchOption(t: Tenant, attribute: string, option: string, patch: { labels?: Labels; position?: number }): Promise<OptionView> {
+  return editModel(t, async (c, model) => {
+    const a = listAttribute(model, attribute)
+    if (!a.options!.has(option)) throw new NotFoundError(`valeur « ${option} » introuvable dans « ${attribute} »`)
+    if (patch.labels) await c.query('UPDATE attribute_option SET labels = $3 WHERE attribute_id = $1 AND code = $2', [a.id, option, labelsOf(model, patch.labels)])
+    if (patch.position !== undefined) await moveOption(c, a.id, option, patch.position)
+    const { rows: [o] } = await c.query<OptionView>('SELECT code, labels FROM attribute_option WHERE attribute_id = $1 AND code = $2', [a.id, option])
+    return o!
+  })
+}
+
+/** Supprime une valeur de la liste ; elle disparaît ensuite des fiches qui la portaient (value_purge). */
+export async function deleteOption(t: Tenant, attribute: string, option: string): Promise<void> {
+  await editModel(t, async (c, model) => {
+    const a = listAttribute(model, attribute)
+    if (!a.options!.has(option)) throw new NotFoundError(`valeur « ${option} » introuvable dans « ${attribute} »`)
+    await c.query('DELETE FROM attribute_option WHERE attribute_id = $1 AND code = $2', [a.id, option])
+    for (const [typeId, set] of model.typeAttributes) {
+      if (!set.has(a.id)) continue
+      const type = model.types.get(typeId)!
+      await c.query('INSERT INTO value_purge (attribute_id, document_type_id, option_code, description) VALUES ($1, $2, $3, $4)',
+        [a.id, typeId, option, `valeur « ${option} » de « ${attribute} » supprimée : ${type.kind === 'product' ? 'produits' : 'nœuds'} « ${type.code} »`])
+    }
+  })
+}
+
+function listAttribute(model: Model, code: string) {
+  const a = model.byCode.attributes.get(code)
+  if (!a) throw new NotFoundError(`attribut « ${code} » introuvable`)
+  if (!LISTS.has(a.data_type)) throw new InvalidError(`« ${code} » n'est pas une liste de valeurs (${a.data_type})`)
+  return a
+}
+
+async function insertOption(c: pg.ClientBase, model: Model, attributeId: number, o: Labelled, position: number) {
+  // Le code entre dans les cellules d'import et d'export : pas de séparateur de choix multiple.
+  if (!o.code || o.code.length > 255 || o.code.includes('|') || o.code.trim() !== o.code) {
+    throw new InvalidError(`code de valeur « ${o.code} » invalide : 255 caractères au plus, sans « | » ni espace au bord`)
+  }
+  await c.query('INSERT INTO attribute_option (attribute_id, code, labels, position) VALUES ($1, $2, $3, $4)',
+    [attributeId, o.code, labelsOf(model, o.labels ?? {}), position])
+}
+
+/** Place la valeur au rang demandé et renumérote la liste. */
+async function moveOption(c: pg.ClientBase, attributeId: number, code: string, position: number) {
+  const { rows } = await c.query<{ code: string }>('SELECT code FROM attribute_option WHERE attribute_id = $1 ORDER BY position, id', [attributeId])
+  const order = rows.map((r) => r.code).filter((x) => x !== code)
+  order.splice(Math.max(0, Math.min(order.length, position - 1)), 0, code)
+  await c.query(`UPDATE attribute_option o SET position = u.p FROM unnest($2::text[]) WITH ORDINALITY u(code, p)
+                 WHERE o.attribute_id = $1 AND o.code = u.code`, [attributeId, order])
+}
+
 // ---- Types de document ----
 
+/** Attribut d'un type : son code seul (le groupe ne change pas), ou avec son groupe (null = sans groupe). */
+export type AttributeEntry = string | { code: string; group?: string | null }
 export type DocumentTypeInput = {
   code: string; kind?: 'product' | 'category'; labels?: Labels
+  groups?: Labelled[]
   /** Attributs du type, dans l'ordre de la fiche. */
-  attributes?: string[]
+  attributes?: AttributeEntry[]
+  completeness?: (Labelled & { attributes: string[] })[]
 }
+/** Chaque liste fournie est complète et ordonnée : ce qui en est absent est retiré. */
 export type DocumentTypePatch = {
   labels?: Labels
-  /** Liste complète et ordonnée : les absents sont retirés (et leurs valeurs effacées), les nouveaux ajoutés. */
-  attributes?: string[]
+  groups?: Labelled[]
+  /** Un attribut absent est retiré du type, et ses valeurs effacées en arrière-plan. */
+  attributes?: AttributeEntry[]
+  completeness?: (Labelled & { attributes: string[] })[]
 }
 
 export async function createDocumentType(t: Tenant, input: DocumentTypeInput): Promise<DocumentTypeView> {
   return editModel(t, async (c, model) => {
     if (!CODE.test(input.code)) throw new InvalidError(`code de type « ${input.code} » invalide : lettres, chiffres et _, en commençant par une lettre`)
     if (model.byCode.types.has(input.code)) throw new ConflictError(`le type « ${input.code} » existe déjà`)
-    const attributes = attributeIds(model, input.attributes ?? [])
     const { rows: [d] } = await c.query<{ id: number }>(
       'INSERT INTO document_type (code, kind, labels) VALUES ($1, $2, $3) RETURNING id',
       [input.code, input.kind ?? 'product', labelsOf(model, input.labels ?? {})])
-    await setAttributes(c, d!.id, attributes)
+    const groups = await setGroups(c, model, d!.id, input.groups ?? [])
+    await setAttributes(c, d!.id, entriesOf(model, input.attributes ?? []), groups)
+    if (input.completeness) await setCompleteness(c, model, d!.id, input.completeness)
     return readType(c, input.code)
   })
 }
@@ -218,25 +338,28 @@ export async function patchDocumentType(t: Tenant, code: string, patch: Document
   return editModel(t, async (c, model) => {
     const d = typeOf(model, code)
     if (patch.labels) await c.query('UPDATE document_type SET labels = $2 WHERE id = $1', [d.id, labelsOf(model, patch.labels)])
+    const groups = patch.groups ? await setGroups(c, model, d.id, patch.groups) : await groupIds(c, d.id)
     if (patch.attributes) {
-      const next = attributeIds(model, patch.attributes)
+      const entries = entriesOf(model, patch.attributes)
+      const next = entries.map((e) => e.id)
       const current = model.typeAttributes.get(d.id)!
       const kept = new Set(next)
       const added = next.filter((id) => !current.has(id))
       if (added.length) {
         // Réajouter un attribut dont l'effacement des valeurs n'est pas fini mélangerait anciennes et nouvelles valeurs.
         const { rows } = await c.query<{ attribute_id: number }>(
-          `SELECT attribute_id FROM value_purge WHERE status = 'pending' AND document_type_id = $1 AND attribute_id = ANY($2)`, [d.id, added])
+          `SELECT attribute_id FROM value_purge WHERE status = 'pending' AND document_type_id = $1 AND attribute_id = ANY($2) AND option_code IS NULL`, [d.id, added])
         if (rows.length) {
           throw new ConflictError(`effacement des valeurs en cours pour ${rows.map((r) => `« ${model.attributes.get(r.attribute_id)!.code} »`).join(', ')} : réessayez une fois terminé`)
         }
       }
-      for (const id of current) {
-        if (!kept.has(id)) await queueAttributePurge(c, model, id, d.id, `« ${model.attributes.get(id)!.code} » retiré de « ${code} »`)
-      }
+      const removed = [...current].filter((id) => !kept.has(id))
+      for (const id of removed) await queueAttributePurge(c, model, id, d.id, `« ${model.attributes.get(id)!.code} » retiré de « ${code} »`)
+      await reindexCompleteness(c, model, [d.id], removed)
       await c.query('DELETE FROM document_type_attribute WHERE document_type_id = $1 AND NOT (attribute_id = ANY($2))', [d.id, next])
-      await setAttributes(c, d.id, next)
+      await setAttributes(c, d.id, entries, groups)
     }
+    if (patch.completeness) await setCompleteness(c, model, d.id, patch.completeness)
     return readType(c, code)
   })
 }
@@ -288,23 +411,118 @@ function typeOf(model: Model, code: string) {
   return d
 }
 
-function attributeIds(model: Model, codes: string[]): number[] {
-  if (new Set(codes).size !== codes.length) throw new InvalidError('un attribut apparaît deux fois dans la liste')
-  return codes.map((code) => {
-    const a = model.byCode.attributes.get(code)
-    if (!a) throw new InvalidError(`attribut « ${code} » inconnu`)
-    return a.id
+type Entry = { id: number; group?: string | null }
+
+function entriesOf(model: Model, list: AttributeEntry[]): Entry[] {
+  const entries = list.map((x) => (typeof x === 'string' ? { code: x } : x))
+  if (new Set(entries.map((e) => e.code)).size !== entries.length) throw new InvalidError('un attribut apparaît deux fois dans la liste')
+  return entries.map((e) => {
+    const a = model.byCode.attributes.get(e.code)
+    if (!a) throw new InvalidError(`attribut « ${e.code} » inconnu`)
+    return { id: a.id, group: e.group }
   })
 }
 
-/** Les attributs du type, dans cet ordre. Les plafonds (2 000 par type) sont vérifiés en base. */
-async function setAttributes(c: pg.ClientBase, typeId: number, ids: number[]) {
-  if (!ids.length) return
+/**
+ * Les attributs du type, dans cet ordre, chacun dans son groupe. Un attribut donné par son seul code garde
+ * son groupe actuel. Les plafonds (2 000 par type) sont vérifiés en base.
+ */
+async function setAttributes(c: pg.ClientBase, typeId: number, entries: Entry[], groups: Map<string, number>) {
+  if (!entries.length) return
+  const current = new Map((await c.query<{ attribute_id: number; group_id: number | null }>(
+    'SELECT attribute_id, group_id FROM document_type_attribute WHERE document_type_id = $1', [typeId])).rows.map((r) => [r.attribute_id, r.group_id]))
+  const groupOf = (e: Entry) => {
+    if (e.group === undefined) return current.get(e.id) ?? null
+    if (e.group === null) return null
+    const g = groups.get(e.group)
+    if (g === undefined) throw new InvalidError(`groupe « ${e.group} » inconnu dans ce type`)
+    return g
+  }
   await c.query(
-    `INSERT INTO document_type_attribute (document_type_id, attribute_id, position)
-     SELECT $1, a, o FROM unnest($2::int[]) WITH ORDINALITY u(a, o)
-     ON CONFLICT (document_type_id, attribute_id) DO UPDATE SET position = excluded.position
-     WHERE document_type_attribute.position IS DISTINCT FROM excluded.position`, [typeId, ids])
+    `INSERT INTO document_type_attribute (document_type_id, attribute_id, position, group_id)
+     SELECT $1, a, o, g FROM unnest($2::int[], $3::int[]) WITH ORDINALITY u(a, g, o)
+     ON CONFLICT (document_type_id, attribute_id) DO UPDATE SET position = excluded.position, group_id = excluded.group_id
+     WHERE (document_type_attribute.position, document_type_attribute.group_id) IS DISTINCT FROM (excluded.position, excluded.group_id)`,
+    [typeId, entries.map((e) => e.id), entries.map(groupOf)])
+}
+
+async function groupIds(c: pg.ClientBase, typeId: number): Promise<Map<string, number>> {
+  return new Map((await c.query<{ code: string; id: number }>('SELECT code, id FROM attribute_group WHERE document_type_id = $1', [typeId])).rows
+    .map((r) => [r.code, r.id]))
+}
+
+/** Groupes du type, dans cet ordre ; un groupe absent est supprimé et ses attributs restent, sans groupe. */
+async function setGroups(c: pg.ClientBase, model: Model, typeId: number, groups: Labelled[]): Promise<Map<string, number>> {
+  if (new Set(groups.map((g) => g.code)).size !== groups.length) throw new InvalidError('un groupe apparaît deux fois dans la liste')
+  for (const g of groups) if (!CODE.test(g.code)) throw new InvalidError(`code de groupe « ${g.code} » invalide`)
+  await c.query('DELETE FROM attribute_group WHERE document_type_id = $1 AND NOT (code = ANY($2))', [typeId, groups.map((g) => g.code)])
+  for (const [i, g] of groups.entries()) {
+    await c.query(
+      `INSERT INTO attribute_group (document_type_id, code, labels, position) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (document_type_id, code) DO UPDATE SET labels = excluded.labels, position = excluded.position`,
+      [typeId, g.code, labelsOf(model, g.labels ?? {}), i + 1])
+  }
+  return groupIds(c, typeId)
+}
+
+/** Complétudes du type, dans cet ordre, avec leurs attributs (qui doivent appartenir au type). */
+async function setCompleteness(c: pg.ClientBase, model: Model, typeId: number, list: (Labelled & { attributes: string[] })[]) {
+  if (new Set(list.map((x) => x.code)).size !== list.length) throw new InvalidError('une complétude apparaît deux fois dans la liste')
+  const { rows: links } = await c.query<{ attribute_id: number }>('SELECT attribute_id FROM document_type_attribute WHERE document_type_id = $1', [typeId])
+  const ofType = new Set(links.map((l) => l.attribute_id))
+  await c.query('DELETE FROM completeness WHERE document_type_id = $1 AND NOT (code = ANY($2))', [typeId, list.map((x) => x.code)])
+  for (const [i, x] of list.entries()) {
+    if (!CODE.test(x.code)) throw new InvalidError(`code de complétude « ${x.code} » invalide`)
+    const ids = x.attributes.map((code) => {
+      const a = model.byCode.attributes.get(code)
+      if (!a || !ofType.has(a.id)) throw new InvalidError(`complétude « ${x.code} » : attribut « ${code} » absent du type`)
+      return a.id
+    })
+    const { rows: [row] } = await c.query<{ id: number }>(
+      `INSERT INTO completeness (document_type_id, code, labels, position) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (document_type_id, code) DO UPDATE SET labels = excluded.labels, position = excluded.position RETURNING id`,
+      [typeId, x.code, labelsOf(model, x.labels ?? {}), i + 1])
+    await c.query('DELETE FROM completeness_attribute WHERE completeness_id = $1', [row!.id])
+    await c.query('INSERT INTO completeness_attribute SELECT $1, $2, unnest($3::int[]) ON CONFLICT DO NOTHING', [row!.id, typeId, ids])
+  }
+  // Les taux sont dans l'index (filtrables) : les produits du type sont réindexés.
+  await c.query('INSERT INTO outbox (product_id) SELECT id FROM product WHERE document_type_id = $1', [typeId])
+}
+
+/** Retirer des attributs d'une complétude change le taux de tous les produits du type : ils sont réindexés. */
+async function reindexCompleteness(c: pg.ClientBase, model: Model, typeIds: number[], attributeIds: number[]) {
+  const touched = typeIds.filter((id) => model.completeness.get(id)?.some((x) => x.attributes.some((a) => attributeIds.includes(a))))
+  if (touched.length) await c.query('INSERT INTO outbox (product_id) SELECT id FROM product WHERE document_type_id = ANY($1)', [touched])
+}
+
+/**
+ * Règles admises selon le type de données, comme dans l'ancien PIM : longueur maximale d'un texte ;
+ * minimum, maximum et décimales d'un nombre ; bornes d'une date. Une règle absente ne s'applique pas.
+ */
+function rulesOf(dataType: DataType, rules: RulesInput): Rules {
+  const allowed: Record<DataType, (keyof Rules)[]> = {
+    text: ['maxLength'], number: ['min', 'max', 'decimals'], date: ['min', 'max'], option: [], options: [], boolean: []
+  }
+  const out: Rules = {}
+  for (const [key, value] of Object.entries(rules) as [keyof Rules, unknown][]) {
+    if (value === null || value === undefined) continue
+    if (!allowed[dataType].includes(key)) throw new InvalidError(`règle « ${key} » sans objet pour le type ${dataType}`)
+    const integer = (min: number) => {
+      if (!Number.isInteger(value) || (value as number) < min) throw new InvalidError(`règle « ${key} » : entier ≥ ${min} attendu`)
+      return value as number
+    }
+    if (key === 'maxLength') out.maxLength = integer(1)
+    else if (key === 'decimals') out.decimals = Math.min(integer(0), 10)
+    else if (dataType === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw new InvalidError(`règle « ${key} » : nombre attendu`)
+      out[key] = value
+    } else {
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new InvalidError(`règle « ${key} » : date AAAA-MM-JJ attendue`)
+      out[key] = value
+    }
+  }
+  if (out.min !== undefined && out.max !== undefined && out.min > out.max) throw new InvalidError('règles : le minimum dépasse le maximum')
+  return out
 }
 
 function labelsOf(model: Model, labels: Labels): Labels {

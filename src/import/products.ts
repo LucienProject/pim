@@ -2,7 +2,7 @@
 // Un lot = une transaction et quelques requêtes groupées, quel que soit le nombre de valeurs.
 import type pg from 'pg'
 import { categoryPath, NO_LOCALE, type Attribute, type Model, type Value } from '../model.ts'
-import { isEmpty, parseCell, type Mapping, type Options } from './mapping.ts'
+import { isEmpty, parseCell, type Mapping, type OptionLabels, type Options } from './mapping.ts'
 import type { Row } from './read.ts'
 
 export type RowError = { line: number; column?: string; code?: string; message: string }
@@ -14,6 +14,7 @@ export type Plan = {
   code: Column; type?: Column; category?: Column
   values: (Column & { attribute: Attribute; localeId: number })[]
   model: Model; options: Options; defaultType?: number
+  labels?: OptionLabels
   /** Attributs autorisés par type de produit. */
   typeAttributes: Map<number, Set<number>>
   /** Langues à relire en base : celles du fichier et leurs langues de repli. */
@@ -26,8 +27,8 @@ export type Parsed = {
   set: Map<number, Map<number, Value>>; erase: Map<number, Set<number>>
 }
 
-export function plan(model: Model, header: string[], mapping: Mapping, options: Options, typeAttributes: Map<number, Set<number>>): Plan {
-  const p: Plan = { code: undefined!, values: [], model, options, typeAttributes, locales: [], defaultType: options.type ? model.byCode.types.get(options.type)!.id : undefined }
+export function plan(model: Model, header: string[], mapping: Mapping, options: Options, typeAttributes: Map<number, Set<number>>, labels?: OptionLabels): Plan {
+  const p: Plan = { code: undefined!, values: [], model, options, typeAttributes, labels, locales: [], defaultType: options.type ? model.byCode.types.get(options.type)!.id : undefined }
   for (const [name, target] of Object.entries(mapping)) {
     const index = header.indexOf(name)
     if ('attribute' in target) {
@@ -73,7 +74,7 @@ export function parseRow(p: Plan, row: Row): { parsed?: Parsed; errors: RowError
       continue
     }
     try {
-      const value = parseCell(v.attribute, c, p.options);
+      const value = parseCell(v.attribute, c, p.options, p.labels);
       (parsed.set.get(v.localeId) ?? parsed.set.set(v.localeId, new Map()).get(v.localeId)!).set(v.attribute.id, value)
     } catch (e) {
       fail(v.name, (e as Error).message)
@@ -145,11 +146,11 @@ export async function writeBatch(c: pg.ClientBase, p: Plan, rows: Parsed[], auth
       const after = { ...before }
       const fallback = p.model.locales.get(locale)?.fallback_id ?? null
       for (const [attr, value] of w.row.set.get(locale) ?? []) {
-        if (before[attr] === value) continue
+        if (same(before[attr], value)) continue
         // Valeur égale à celle de la langue de repli, sans valeur propre : la langue continue d'hériter.
         // C'est ce que contient un export (repli appliqué) : le réimporter ne fige pas l'héritage.
         if (fallback !== null && before[attr] === undefined
-          && value === (w.row.set.get(fallback)?.get(attr) ?? current.get(id)?.get(fallback)?.[attr])) continue
+          && same(value, w.row.set.get(fallback)?.get(attr) ?? current.get(id)?.get(fallback)?.[attr])) continue
         history.push({ attributeId: attr, localeId: locale, before: before[attr] ?? null, after: value })
         after[attr] = value
       }
@@ -195,4 +196,10 @@ export async function writeBatch(c: pg.ClientBase, p: Plan, rows: Parsed[], auth
     await c.query('INSERT INTO outbox (product_id) SELECT unnest($1::bigint[])', [logs.map((l) => l.id)])
   }
   return { outcomes, errors }
+}
+
+/** Deux valeurs égales ; un choix multiple se compare élément par élément, dans l'ordre. */
+function same(a: Value | undefined, b: Value | undefined): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => x === b[i])
+  return a === b
 }

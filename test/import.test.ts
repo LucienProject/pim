@@ -194,3 +194,35 @@ test("arborescence : parents après enfants dans le fichier, libellés, et erreu
   assert.deepEqual(named.values, { [A.name]: 'Bottes et bottines' })
   assert.ok(!(await readdir(join(dir, 'stockage', 'imp'))).some((f) => f.includes('partial')))
 })
+
+test('listes de valeurs : code ou libellé, et choix multiple séparé par « | »', async () => {
+  const { createAttribute, deleteAttribute, patchDocumentType, getDocumentType, patchOption } = await import('../src/datamodel.ts')
+  await deleteAttribute(t, 'attr_10000') // le client de démonstration est à ses 10 000 attributs
+  await createAttribute(t, { code: 'labels_multi', dataType: 'options', options: [{ code: 'bio', labels: { fr_FR: 'Biologique' } }, { code: 'vegan' }] })
+  const shoes = await getDocumentType(t, 'shoes')
+  // shoes porte déjà 2 000 attributs : le dernier cède sa place.
+  await patchDocumentType(t, 'shoes', { attributes: [...shoes.attributes.slice(0, -1).map((a) => a.code), 'labels_multi'] })
+  await patchOption(t, 'color', 'red', { labels: { fr_FR: 'Rouge' } })
+  const r = await load('listes.csv', csv([
+    ['code', 'color', 'labels_multi'],
+    [shoe(0), 'Rouge', 'biologique | vegan'],
+    [shoe(1), 'blue', 'vegan'],
+    [shoe(2), 'pourpre', 'bio|inconnu']
+  ]), { options: { type: 'shoes' } })
+  assert.deepEqual(r.counts, { rows: 3, created: 0, updated: 2, unchanged: 0, failed: 1 })
+  assert.deepEqual(r.errors.map((e) => e.column).sort(), ['color', 'labels_multi'], 'toutes les erreurs de la ligne sont relevées')
+  const v = await values(shoe(0))
+  assert.equal(v[A.color], 'red', 'le libellé « Rouge » devient le code red')
+  const id = (await sql(`SELECT id FROM attribute WHERE code = 'labels_multi'`))[0].id
+  assert.deepEqual(v[id], ['bio', 'vegan'])
+
+  // L'export écrit le choix multiple avec le même séparateur : le réimporter ne change rien.
+  const out = join(dir, 'listes.zip')
+  await exportChannel(t, { channel: 'web', out, format: 'csv' })
+  const zip = await yauzl.openPromise(out)
+  let file = ''
+  for await (const entry of zip.eachEntry()) if (entry.fileName === 'produits_shoes.csv') file = (await buffer(await zip.openReadStreamPromise(entry))).toString('utf8')
+  assert.match(file, /bio\|vegan/)
+  const again = await load('produits_shoes.csv', file)
+  assert.equal(again.counts.updated, 0)
+})

@@ -1,6 +1,6 @@
 import { Badge, Button, Group, SegmentedControl, Table, Text, TextInput } from '@mantine/core'
 import { IconSearch } from '@tabler/icons-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import type { Attribute, Value } from '../api/client'
 import { labelOf } from '../api/model'
 import { ValueInput } from './ValueInput'
@@ -24,14 +24,18 @@ export function toPatch(attributes: Attribute[], edits: Edits) {
 }
 
 const PAGE = 50
-const TYPES: Record<Attribute['dataType'], string> = { text: 'texte', option: 'option', number: 'nombre', boolean: 'oui/non', date: 'date' }
+const TYPES: Record<Attribute['dataType'], string> = { text: 'texte', option: 'liste', options: 'liste multiple', number: 'nombre', boolean: 'oui/non', date: 'date' }
+
+type Grouped = Attribute & { group?: string | null }
+type Group = { code: string; labels: Record<string, string> }
 
 /**
  * Attributs d'un produit ou d'un nœud. Jusqu'à 2 000 par type : par défaut, seuls les renseignés sont affichés,
  * et la liste complète se parcourt par recherche ou par pages.
  */
-export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
-  attributes: Attribute[]; stored: Values; edits: Edits; onEdit: (key: string, v: Value | null) => void; locale: string
+export function AttributeEditor({ attributes, groups = [], stored, edits, onEdit, locale, readOnly }: {
+  attributes: Grouped[]; groups?: Group[]; stored: Values; edits: Edits; onEdit: (key: string, v: Value | null) => void; locale: string
+  readOnly?: boolean
 }) {
   const [show, setShow] = useState<'filled' | 'all'>('filled')
   const [search, setSearch] = useState('')
@@ -41,11 +45,18 @@ export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
     if (key in edits) return edits[key]
     return a.localizable ? stored.translations[locale]?.[a.code] : stored.values[a.code]
   }
+  // Par groupe, dans l'ordre des groupes du type ; les attributs sans groupe à la fin.
+  const rank = useMemo(() => new Map(groups.map((g, i) => [g.code, i])), [groups])
   const visible = useMemo(() => attributes.filter((a) => {
     if (search && ![a.code, ...Object.values(a.labels)].some((s) => s.toLowerCase().includes(search.toLowerCase()))) return false
     if (show === 'all' || search) return true
     return current(a) != null || editKey(a, locale) in edits
-  }), [attributes, show, search, stored, edits, locale])
+  }).map((a, i) => ({ a, i, g: rank.get(a.group ?? '') ?? groups.length }))
+    .sort((x, y) => x.g - y.g || x.i - y.i).map((x) => x.a), [attributes, show, search, stored, edits, locale, rank])
+  const groupTitle = (code: string | null | undefined) => {
+    const g = groups.find((x) => x.code === code)
+    return g ? labelOf(g, locale) : 'Autres attributs'
+  }
 
   return (
     <>
@@ -60,10 +71,15 @@ export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
           <Table.Tr><Table.Th w="35%">Attribut</Table.Th><Table.Th>Valeur</Table.Th></Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {visible.slice(0, limit).map((a) => {
+          {visible.slice(0, limit).map((a, i, shown) => {
             const key = editKey(a, locale)
+            const header = groups.length > 0 && (i === 0 || (shown[i - 1]!.group ?? null) !== (a.group ?? null))
             return (
-              <Table.Tr key={a.code} bg={key in edits ? 'yellow.0' : undefined}>
+              <Fragment key={a.code}>
+              {header && (
+                <Table.Tr><Table.Td colSpan={2} bg="gray.1"><Text fw={600} size="sm">{groupTitle(a.group)}</Text></Table.Td></Table.Tr>
+              )}
+              <Table.Tr bg={key in edits ? 'yellow.0' : undefined}>
                 <Table.Td>
                   <Group gap={6}>
                     <Text size="sm">{labelOf(a, locale)}</Text>
@@ -72,8 +88,12 @@ export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
                     {a.localizable && <Badge size="xs" variant="light">{locale}</Badge>}
                   </Group>
                 </Table.Td>
-                <Table.Td><ValueInput attribute={a} value={current(a)} onChange={(v) => onEdit(key, v)} /></Table.Td>
+                <Table.Td>
+                  {readOnly ? <Text size="sm">{display(current(a))}</Text>
+                    : <ValueInput attribute={a} value={current(a)} locale={locale} onChange={(v) => onEdit(key, v)} />}
+                </Table.Td>
               </Table.Tr>
+              </Fragment>
             )
           })}
         </Table.Tbody>
@@ -87,3 +107,5 @@ export function AttributeEditor({ attributes, stored, edits, onEdit, locale }: {
     </>
   )
 }
+
+const display = (v: Value | null | undefined) => v == null ? '—' : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'oui' : 'non') : String(v)

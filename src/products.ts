@@ -2,7 +2,7 @@ import type pg from 'pg'
 import { assertCanEdit, canEdit, type Access } from './access.ts'
 import { withTenant, type Tenant } from './db.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
-import { assertValue, categoryPath, loadModel, NO_LOCALE, type Model, type Value } from './model.ts'
+import { assertValue, categoryPath, completenessOf, loadModel, NO_LOCALE, type Model, type Value } from './model.ts'
 
 export type Change = { attributeId: number; localeId?: number; value: Value | null }
 
@@ -16,6 +16,8 @@ export type ProductPatch = ValuesInput & { category?: string | null; /** Version
 export type ProductView = {
   code: string; type: string; category: string | null; categoryPath: string | null; version: number; updatedAt: string
   values: Record<string, Value>; translations: Record<string, Record<string, Value>>
+  /** Par complétude puis par langue : pourcentage rempli et attributs manquants. */
+  completeness: Record<string, Record<string, { percent: number; missing: string[] }>>
 }
 
 /** Seul chemin d'écriture d'un produit : valeurs, historique et outbox dans une même transaction. */
@@ -158,10 +160,13 @@ async function view(c: pg.ClientBase, model: Model, code: string, p: Row): Promi
   const { rows } = await c.query<{ locale_id: number; values: Record<string, Value> }>(
     'SELECT locale_id, values FROM product_values WHERE product_id = $1', [p.id])
   const { values, translations } = toCodes(model, rows, model.typeAttributes.get(p.document_type_id))
+  const completeness = Object.fromEntries(Object.entries(completenessOf(model, p.document_type_id, new Map(rows.map((r) => [r.locale_id, r.values]))))
+    .map(([code, perLocale]) => [code, Object.fromEntries(Object.entries(perLocale).map(([locale, { ratio, missing }]) =>
+      [locale, { percent: Math.floor(ratio * 100), missing: missing.map((id) => model.attributes.get(id)!.code) }]))]))
   return {
     code, type: model.types.get(p.document_type_id)!.code,
     category: p.category_id === null ? null : model.categories.get(p.category_id)!.code,
-    categoryPath: categoryPath(model, p.category_id), version: p.version, updatedAt: p.updated_at.toISOString(), values, translations
+    categoryPath: categoryPath(model, p.category_id), version: p.version, updatedAt: p.updated_at.toISOString(), values, translations, completeness
   }
 }
 
@@ -199,7 +204,9 @@ export async function writeValues(c: pg.ClientBase, model: Model, store: Store, 
   if (!changes.length) return []
   const allowed = model.typeAttributes.get(typeId) ?? new Set<number>()
   const history: object[] = []
-  for (const { attributeId, localeId = NO_LOCALE, value } of changes) {
+  for (const { attributeId, localeId = NO_LOCALE, value: given } of changes) {
+    // Une liste vide (choix multiple) efface la valeur, comme null.
+    const value = Array.isArray(given) && given.length === 0 ? null : given
     const a = model.attributes.get(attributeId)
     if (!a || !allowed.has(attributeId)) throw new InvalidError(`attribut ${a ? `« ${a.code} »` : attributeId} absent de ce type de document`)
     if (a.localizable !== (localeId !== NO_LOCALE)) {

@@ -20,7 +20,8 @@ const P = {
   id: { name: 'id', description: 'numéro' },
   email: { name: 'email', description: 'email du membre' },
   token: { name: 'token', description: "jeton reçu dans le lien d'invitation" },
-  name: { name: 'name', description: 'nom du jeton' }
+  name: { name: 'name', description: 'nom du jeton' },
+  option: { name: 'option', description: 'code de la valeur' }
 }
 
 export const ROUTES: Route[] = [
@@ -64,6 +65,10 @@ export const ROUTES: Route[] = [
   { method: 'get', path: '/attributes/{code}', summary: 'Lire un attribut et ses types', tag: 'Modèle', responses: { 200: S.AttributeDetail, 404: S.ApiError } },
   { method: 'patch', path: '/attributes/{code}', summary: 'Modifier les libellés ou le caractère filtrable', tag: 'Modèle', body: S.AttributePatch, responses: { 200: S.AttributeDetail, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
   { method: 'delete', path: '/attributes/{code}', summary: 'Supprimer un attribut (valeurs effacées en arrière-plan)', tag: 'Modèle', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
+  { method: 'get', path: '/attributes/{code}/options', summary: "Valeurs d'une liste", tag: 'Modèle', responses: { 200: z.array(S.Option), 404: S.ApiError, 422: S.ApiError } },
+  { method: 'post', path: '/attributes/{code}/options', summary: 'Ajouter une valeur à la liste', tag: 'Modèle', body: S.OptionCreate, responses: { 201: S.Option, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
+  { method: 'patch', path: '/attributes/{code}/options/{option}', summary: 'Renommer ou déplacer une valeur', tag: 'Modèle', body: S.OptionPatch, responses: { 200: S.Option, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
+  { method: 'delete', path: '/attributes/{code}/options/{option}', summary: 'Supprimer une valeur (effacée des fiches en arrière-plan)', tag: 'Modèle', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
   { method: 'get', path: '/purges', summary: 'Effacements de valeurs en cours et récents', tag: 'Modèle', responses: { 200: z.array(S.Purge), 403: S.ApiError } },
   { method: 'get', path: '/channels', summary: 'Canaux', tag: 'Modèle', responses: { 200: z.array(S.Channel) } },
 
@@ -98,7 +103,7 @@ const NAMED: Record<string, z.ZodType> = {
   Search: S.Search, SearchResult: S.SearchResult, Locale: S.Locale, DocumentTypeSummary: S.DocumentTypeSummary,
   Attribute: S.Attribute, AttributeDetail: S.AttributeDetail, AttributeCreate: S.AttributeCreate, AttributePatch: S.AttributePatch,
   LocaleCreate: S.LocaleCreate, LocalePatch: S.LocalePatch, DocumentTypeCreate: S.DocumentTypeCreate, DocumentTypePatch: S.DocumentTypePatch,
-  Purge: S.Purge, DocumentType: S.DocumentType, AttributePage: S.AttributePage, Category: S.Category,
+  Purge: S.Purge, DocumentType: S.DocumentType, Rules: S.Rules, Option: S.Option, OptionCreate: S.OptionCreate, OptionPatch: S.OptionPatch, AttributePage: S.AttributePage, Category: S.Category,
   CategoryCreate: S.CategoryCreate, CategoryPatch: S.CategoryPatch, Channel: S.Channel, Job: S.Job, ExportStart: S.ExportStart,
   Export: S.Export, Import: S.Import, ImportPatch: S.ImportPatch, ImportRun: S.ImportRun, ImportStarted: S.ImportStarted,
   ImportTarget: S.Target, ApiError: S.ApiError, Me: S.Me, Signup: S.Signup, Login: S.Login, Invitation: S.Invitation,

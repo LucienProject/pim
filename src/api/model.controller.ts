@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common'
 import type { z } from 'zod'
 import {
-  createAttribute, createDocumentType, createLocale, deleteAttribute, deleteDocumentType, deleteLocale, getAttribute,
-  getDocumentType, listAttributes, listChannels, listDocumentTypes, listLocales, patchAttribute, patchDocumentType, patchLocale
+  createAttribute, createDocumentType, createLocale, createOption, deleteAttribute, deleteDocumentType, deleteLocale, deleteOption,
+  getAttribute, getDocumentType, listAttributes, listChannels, listDocumentTypes, listLocales, listOptions, patchAttribute,
+  patchDocumentType, patchLocale, patchOption
 } from '../datamodel.ts'
 import type { Tenant } from '../db.ts'
 import { listPurges } from '../purge.ts'
@@ -10,7 +11,7 @@ import { enqueue } from '../queue.ts'
 import { Ctx, Public, requireFullAccess, type Pim } from './context.ts'
 import { openApiDocument } from './openapi.ts'
 import {
-  AttributeCreate, AttributePatch, DocumentTypeCreate, DocumentTypePatch, LocaleCreate, LocalePatch, Page
+  AttributeCreate, AttributePatch, DocumentTypeCreate, DocumentTypePatch, LocaleCreate, LocalePatch, OptionCreate, OptionPatch, Page
 } from './schemas.ts'
 import { Zod } from './zod.pipe.ts'
 
@@ -102,6 +103,30 @@ export class ModelController {
   async deleteAttribute(@Ctx() pim: Pim, @Param('code') code: string) {
     requireFullAccess(pim)
     await deleteAttribute(pim.tenant, code)
+    await purge(pim.tenant)
+  }
+
+  // ---- Valeurs d'une liste ----
+
+  @Get('attributes/:code/options')
+  options(@Ctx() pim: Pim, @Param('code') code: string) { return listOptions(pim.tenant, code) }
+
+  @Post('attributes/:code/options')
+  createOption(@Ctx() pim: Pim, @Param('code') code: string, @Body(new Zod(OptionCreate)) body: z.infer<typeof OptionCreate>) {
+    requireFullAccess(pim)
+    return createOption(pim.tenant, code, body)
+  }
+
+  @Patch('attributes/:code/options/:option')
+  patchOption(@Ctx() pim: Pim, @Param('code') code: string, @Param('option') option: string, @Body(new Zod(OptionPatch)) body: z.infer<typeof OptionPatch>) {
+    requireFullAccess(pim)
+    return patchOption(pim.tenant, code, option, body)
+  }
+
+  @Delete('attributes/:code/options/:option') @HttpCode(204)
+  async deleteOption(@Ctx() pim: Pim, @Param('code') code: string, @Param('option') option: string) {
+    requireFullAccess(pim)
+    await deleteOption(pim.tenant, code, option)
     await purge(pim.tenant)
   }
 

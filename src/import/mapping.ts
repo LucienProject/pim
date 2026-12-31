@@ -1,5 +1,7 @@
 // Correspondance colonnes -> cibles, et lecture d'une cellule selon le type de l'attribut visé.
+import type pg from 'pg'
 import { InvalidError } from '../errors.ts'
+import { MULTI_SEPARATOR } from '../exporter.ts'
 import { assertValue, type Attribute, type Model, type Value } from '../model.ts'
 import type { Cell } from './read.ts'
 
@@ -91,9 +93,31 @@ const FALSE = new Set(['false', '0', 'non', 'no', 'faux'])
 export const isEmpty = (c: Cell) => c === null || (typeof c === 'string' && c.trim() === '')
 
 /** Cellule -> valeur de l'attribut, ou erreur lisible. Les espaces en début et fin de texte sont retirés. */
-export function parseCell(a: Attribute, c: Cell, o: Options): Value {
+/** Par attribut option : libellé (toutes langues) ou code, en minuscules -> code. */
+export type OptionLabels = Map<number, Map<string, string>>
+
+/** Libellés des valeurs de liste des attributs du fichier : une cellule peut porter « Rouge » plutôt que red. */
+export async function loadOptionLabels(c: pg.ClientBase, attributes: Attribute[]): Promise<OptionLabels> {
+  const ids = attributes.filter((a) => a.data_type === 'option' || a.data_type === 'options').map((a) => a.id)
+  const out: OptionLabels = new Map(ids.map((id) => [id, new Map()]))
+  if (!ids.length) return out
+  const { rows } = await c.query<{ attribute_id: number; code: string; labels: Record<string, string> }>(
+    'SELECT attribute_id, code, labels FROM attribute_option WHERE attribute_id = ANY($1) ORDER BY position DESC, id DESC', [ids])
+  for (const o of rows) {
+    const map = out.get(o.attribute_id)!
+    for (const label of Object.values(o.labels)) map.set(label.trim().toLowerCase(), o.code)
+    map.set(o.code.toLowerCase(), o.code)
+  }
+  return out
+}
+
+export function parseCell(a: Attribute, c: Cell, o: Options, labels?: OptionLabels): Value {
   let v: Value
+  // Code exact, sinon code ou libellé sans tenir compte de la casse ; inconnu, la validation le refusera.
+  const option = (s: string) => a.options?.has(s) ? s : labels?.get(a.id)?.get(s.toLowerCase()) ?? s
   switch (a.data_type) {
+    case 'option': v = option(String(c).trim()); break
+    case 'options': v = [...new Set(String(c).split(MULTI_SEPARATOR).map((x) => x.trim()).filter(Boolean).map(option))]; break
     case 'number': {
       if (typeof c === 'number') v = c
       else {
