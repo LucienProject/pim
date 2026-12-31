@@ -137,6 +137,25 @@ export const MediaList = z.strictObject({
   tags: codeList.optional().describe('étiquettes séparées par des virgules : toutes requises'),
   type: z.string().optional().describe('type de média ; « - » = sans type')
 })
+export const MediaExport = z.strictObject({
+  format: z.enum(['csv', 'xlsx']).default('csv'),
+  search: z.string().optional(), folder: z.string().optional(), tags: codeList.optional(), type: z.string().optional(),
+  locales: codeList.optional().describe('langues des attributs traduits, séparées par des virgules (toutes par défaut)'),
+  filter: z.string().optional().describe('filtre sur les valeurs, en JSON (syntaxe de POST /media/search)')
+    .transform((s, ctx) => {
+      if (s === undefined) return undefined
+      let json: unknown
+      try { json = JSON.parse(s) } catch { ctx.addIssue({ code: 'custom', message: 'filter : JSON attendu' }); return z.NEVER }
+      const r = Filter.safeParse(json)
+      if (!r.success) { ctx.addIssue({ code: 'custom', message: `filter : ${r.error.issues[0]?.message ?? 'invalide'}` }); return z.NEVER }
+      return r.data
+    })
+})
+export const MediaSearch = z.strictObject({
+  search: z.string().optional(), folder: z.string().optional(), tags: z.array(z.string()).optional(), type: z.string().optional(),
+  filter: Filter.optional().describe('valeurs d’attributs des médias : attr (eq, in, between, exists), all, any, not'),
+  after: z.string().regex(/^\d+$/).optional(), limit: z.number().int().min(1).max(500).optional()
+})
 export const MediaPatch = z.strictObject({
   name: z.string().max(255).nullable().optional(), type: z.string().nullable().optional().describe('les valeurs des attributs que le nouveau type ne porte pas sont retirées'),
   folder: z.string().nullable().optional(), tags: z.array(z.string().max(100)).max(100).optional().describe('remplace les étiquettes saisies (les automatiques restent)'),

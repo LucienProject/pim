@@ -687,6 +687,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Exporter les médias au format de leur import (CSV ou Excel) */
+        get: operations["getMediaExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Chercher des médias, y compris sur leurs valeurs d’attributs */
+        post: operations["postMediaSearch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/{code}": {
         parameters: {
             query?: never;
@@ -1852,6 +1886,16 @@ export interface components {
         };
         putProductsBy_codeVariantsOrder200: string[];
         getCategories200: components["schemas"]["Category"][];
+        postMediaSearchBody: {
+            search?: string;
+            folder?: string;
+            tags?: string[];
+            type?: string;
+            /** @description valeurs d’attributs des médias : attr (eq, in, between, exists), all, any, not */
+            filter?: components["schemas"]["Filter"];
+            after?: string;
+            limit?: number;
+        };
         patchMediaBy_codeBody: {
             name?: string | null;
             /** @description les valeurs des attributs que le nouveau type ne porte pas sont retirées */
@@ -4979,6 +5023,103 @@ export interface operations {
             };
             /** @description Conflit : doublon, élément utilisé, version périmée ou tâche en cours */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    getMediaExport: {
+        parameters: {
+            query?: {
+                format?: "csv" | "xlsx";
+                search?: string;
+                folder?: string;
+                tags?: string;
+                type?: string;
+                locales?: string;
+                filter?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fichier CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    postMediaSearch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["postMediaSearchBody"];
+            };
+        };
+        responses: {
+            /** @description Succès */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetPage"];
+                };
+            };
+            /** @description Corps JSON mal formé */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

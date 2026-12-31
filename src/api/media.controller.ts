@@ -11,9 +11,10 @@ import type { z } from 'zod'
 import { ConflictError, InvalidError, NotFoundError } from '../errors.ts'
 import { createAsset, deleteAsset, findAsset, getAsset, listAssets, originalPath, patchAsset, THUMBNAILS, thumbnailPath, type ThumbnailSize } from '../media.ts'
 import { createFolder, deleteFolder, listFolders, patchFolder } from '../asset-folders.ts'
+import { openMediaExport } from '../media-export.ts'
 import { enqueue } from '../queue.ts'
 import { Ctx, requireFullAccess, type Pim } from './context.ts'
-import { FolderCreate, FolderPatch, MediaList, MediaPatch, MediaUpload } from './schemas.ts'
+import { FolderCreate, FolderPatch, MediaExport, MediaList, MediaPatch, MediaSearch, MediaUpload } from './schemas.ts'
 import { Zod } from './zod.pipe.ts'
 
 /** Types de contenu reçus en flux pour un média (voir app.ts), en plus de ceux des imports. */
@@ -41,6 +42,21 @@ export class MediaController {
   @Get()
   list(@Ctx() pim: Pim, @Query(new Zod(MediaList)) q: z.infer<typeof MediaList>) {
     return listAssets(pim.tenant, { search: q.search, after: q.after ? Number(q.after) : undefined, limit: q.limit, folder: q.folder, tags: q.tags, type: q.type })
+  }
+
+  /** Les médias (filtrés comme la liste) au format de leur import : CSV ou Excel. */
+  @Get('export')
+  async export(@Ctx() pim: Pim, @Query(new Zod(MediaExport)) q: z.infer<typeof MediaExport>) {
+    const stream = await openMediaExport(pim.tenant, q)
+    return q.format === 'xlsx'
+      ? new StreamableFile(stream, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', disposition: 'attachment; filename="medias.xlsx"' })
+      : new StreamableFile(stream, { type: 'text/csv; charset=utf-8', disposition: 'attachment; filename="medias.csv"' })
+  }
+
+  /** Recherche avec filtre sur les valeurs d'attributs (corps JSON), en plus des filtres de la liste. */
+  @Post('search') @HttpCode(200)
+  search(@Ctx() pim: Pim, @Body(new Zod(MediaSearch)) body: z.infer<typeof MediaSearch>) {
+    return listAssets(pim.tenant, { ...body, after: body.after ? Number(body.after) : undefined })
   }
 
   @Get(':code')

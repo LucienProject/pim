@@ -9,11 +9,24 @@ import type pg from 'pg'
 import sharp from 'sharp'
 import { withTenant, type Tenant } from './db.ts'
 import { ConflictError, InvalidError, NotFoundError } from './errors.ts'
+import { resolveFilter, type CodeFilter } from './filter.ts'
+import { mediaFilterSql } from './media-filter.ts'
 import { loadModel, type Model, type Value } from './model.ts'
 import { groupLinks, LINKS, readLinks, writeLinks, type LinksInput } from './links.ts'
 import { toChanges, toCodes, VALUES, writeValues, type Change, type ValuesInput } from './products.ts'
 
 const MEDIA_DIR = resolve(process.env.PIM_MEDIA ?? 'media')
+/** Adresse publique de l'API : les exports y pointent le fichier de chaque média, et l'import la reconnaît. */
+export const PUBLIC_URL = (process.env.PIM_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 3000}`).replace(/\/$/, '')
+export const fileUrl = (code: string) => `${PUBLIC_URL}/v1/media/${encodeURIComponent(code)}/file`
+/** Code du média si l'URL désigne le fichier d'un média de ce PIM (même adresse publique), sinon null. */
+export function ownMediaCode(url: string): string | null {
+  let u: URL
+  try { u = new URL(url) } catch { return null }
+  if (u.origin !== new URL(PUBLIC_URL).origin) return null
+  const m = /^\/v1\/media\/([^/]+)\/file$/.exec(u.pathname.slice(new URL(PUBLIC_URL).pathname.replace(/\/$/, '').length))
+  return m ? decodeURIComponent(m[1]!) : null
+}
 export const THUMBNAILS = { small: 200, medium: 800 } as const
 export type ThumbnailSize = keyof typeof THUMBNAILS
 export const CODE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,149}$/
@@ -172,6 +185,8 @@ export type AssetFilter = {
   tags?: string[]
   /** Type de média ; « - » = sans type. */
   type?: string
+  /** Valeurs d'attributs, même syntaxe que la recherche des produits (attr eq / in / between / exists, all / any / not). */
+  filter?: CodeFilter
 }
 
 /**
@@ -185,6 +200,7 @@ export async function listAssets(t: Tenant, o: AssetFilter = {}) {
     const folder = o.folder === undefined || o.folder === '-' ? null : await folderId(c, o.folder)
     const type = o.type === undefined || o.type === '-' ? null : assetTypeOf(model, o.type)
     const tags = (o.tags ?? []).map(normalizeTag)
+    const where = o.filter ? mediaFilterSql(model, resolveFilter(model, o.filter), 9) : { sql: 'TRUE', params: [] }
     return c.query<AssetRow>(
       `WITH RECURSIVE branch AS (SELECT id FROM asset_folder WHERE id = $4 UNION ALL SELECT f.id FROM asset_folder f JOIN branch b ON f.parent_id = b.id)
        SELECT ${VIEW} FROM asset a
@@ -194,8 +210,9 @@ export async function listAssets(t: Tenant, o: AssetFilter = {}) {
          AND ($4::int IS NULL OR a.folder_id IN (SELECT id FROM branch)) AND (NOT $5 OR a.folder_id IS NULL)
          AND (cardinality($6::text[]) = 0 OR a.id IN (SELECT g.asset_id FROM asset_tag g WHERE g.tag = ANY($6) GROUP BY g.asset_id HAVING count(*) = cardinality($6::text[])))
          AND ($7::int IS NULL OR a.document_type_id = $7) AND (NOT $8 OR a.document_type_id IS NULL)
+         AND ${where.sql}
        ORDER BY a.id DESC LIMIT $3`,
-      [o.search?.trim() || null, o.after ?? null, limit, folder, o.folder === '-', [...new Set(tags)], type, o.type === '-'])
+      [o.search?.trim() || null, o.after ?? null, limit, folder, o.folder === '-', [...new Set(tags)], type, o.type === '-', ...where.params])
   })
   return { items: rows.map(assetView), next: rows.length === limit ? String(rows.at(-1)!.id) : null }
 }

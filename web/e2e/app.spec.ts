@@ -575,6 +575,22 @@ test('médias : un nœud de l’arbre des médias, un fichier rangé dedans, son
     await page.getByRole('combobox', { name: 'Étiquettes' }).press('Enter')
     await expect(page.getByLabel(/^Média /)).toHaveCount(1)
     await shot(page, '23-medias-filtres')
+
+    // Filtre sur une valeur d'attribut, puis export des médias affichés au format de leur import.
+    await choose(page, 'Attribut', 'credit', /credit_e2e/)
+    await page.getByLabel('Valeur de credit_e2e').fill('Studio Nord')
+    await expect(page.getByLabel(/^Média /)).toHaveCount(1)
+    await page.getByLabel('Valeur de credit_e2e').fill('Personne')
+    await expect(page.getByText('Aucun média')).toBeVisible()
+    // L'export reprend les filtres affichés, celui sur les valeurs compris.
+    await page.getByLabel('Valeur de credit_e2e').fill('Studio Nord')
+    await expect(page.getByLabel(/^Média /)).toHaveCount(1)
+    await page.getByRole('button', { name: 'Exporter' }).click()
+    const download = page.waitForEvent('download')
+    await page.getByRole('menuitem', { name: 'CSV' }).click()
+    const exported = readFileSync(await (await download).path(), 'utf8').replace('\uFEFF', '').split('\r\n')
+    expect(exported[0]).toMatch(/^code,url,file_name,name,type,folder,tags,.*credit_e2e/)
+    expect(exported.find((l) => l.startsWith('visuel-e2e,'))).toMatch(/\/v1\/media\/visuel-e2e\/file,visuel-e2e\.png,,visuel_e2e,e2e_campagne,campagne été,.*Studio Nord/)
   } finally {
     await api(page, 'DELETE', '/media/visuel-e2e')
     await api(page, 'DELETE', '/media-folders/e2e_campagne')

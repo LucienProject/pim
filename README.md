@@ -298,7 +298,16 @@ Comme les assets et les liens de l'ancien PIM (migration [0009_links_media.sql](
   un, que le worker appelle sur chaque image. Une étiquette saisie l'emporte sur la même automatique.
 - **Recherche des médias** (`GET /v1/media`) : nom, code, fichier ou étiquette ; filtres par branche de
   l'arbre (sous-nœuds compris, `-` = non rangés), étiquettes (toutes requises) et type (`-` = sans type).
-  Sur 200 000 médias : 1 à 30 ms par page de 60, filtres compris. Dans l'export d'un canal, `medias.csv`
+  Sur 200 000 médias : 1 à 30 ms par page de 60, filtres compris. `POST /v1/media/search` filtre aussi sur les
+  valeurs d'attributs, avec la syntaxe de la recherche des produits (`attr` en `eq`, `in`, `between`, `exists` ;
+  `all`, `any`, `not`), traduite en SQL ([src/media-filter.ts](src/media-filter.ts), migration 0017) : de 3 à 130 ms
+  sur 200 000 médias. L'écran Médias propose un filtre « égal à » ou « renseigné » sur un attribut.
+- **Export des médias** (`GET /v1/media/export?format=csv|xlsx`, mêmes filtres que la liste, et `filter` en JSON
+  pour les valeurs ; bouton « Exporter »
+  de l'écran Médias) : au format de leur import, le fichier de chaque média désigné par son URL dans ce PIM
+  (`PIM_PUBLIC_URL`, par défaut `http://localhost:<PORT>`). L'import reconnaît ces URL et relit le fichier sur
+  place, sans téléchargement : l'export se réimporte sans rien changer, et l'URL d'un autre média du client en
+  recopie le fichier. Dans l'export d'un canal, `medias.csv`
   donne aussi le nœud, le type et les étiquettes de chaque média.
 - **Types de lien**, définis par type de document : vers des médias, ou vers des produits (d'un type
   donné, ou de tous), avec un nombre maximal facultatif. Supprimer un type de lien retire ses liens des
@@ -443,12 +452,15 @@ curl -X POST -H "Authorization: Bearer pim_…" -H "Content-Type: text/csv" \
   (`credit`, `alt[fr_FR]`) et `link[<type>]`. Les noms de l'ancien PIM (`media_code`, `media_name`,
   `original_filename`, `media_classification_code`) sont reconnus. Un média absent est créé (URL
   obligatoire) ; un média existant est mis à jour, et son fichier remplacé seulement s'il diffère (empreinte),
-  vignettes refaites par le worker. Une ligne à la fois, chacune dans sa transaction ; le fichier est posé en
-  dernier, une ligne refusée ne touche pas au fichier en place. Téléchargement en http(s) seulement, 2 Gio et 5
+  vignettes refaites par le worker. Les fichiers se téléchargent en parallèle (8 à la fois,
+  `PIM_IMPORT_DOWNLOADS`) ; les lignes s'écrivent une à une dans l'ordre du fichier (une ligne peut lier un média
+  créé plus haut), chacune dans sa transaction, et le rapport suit cet ordre. Le fichier est posé en dernier :
+  une ligne refusée ne touche pas au fichier en place. Téléchargement en http(s) seulement, 2 Gio et 5
   minutes au plus ; les adresses du réseau interne sont refusées, redirections comprises
   ([src/download.ts](src/download.ts) ; `PIM_IMPORT_PRIVATE_URLS=1` les autorise pour des essais). « Vérifier »
-  contrôle les lignes sans télécharger. Mesuré : 1 000 images depuis un serveur local en 3,4 s, réimport à
-  l'identique en 1,8 s (chaque fichier est retéléchargé pour comparer son empreinte).
+  contrôle les lignes sans télécharger. Mesuré : 1 000 images depuis un serveur local en 3,4 s ; 200 fichiers
+  servis avec 100 ms de latence chacun en 2,7 s (plus de 20 s une ligne à la fois). Réimporter un fichier venu
+  d'ailleurs le retélécharge pour comparer son empreinte ; un fichier de ce PIM se relit sur place.
 - **Listes de valeurs** (`kind=options`), comme le modèle « predefined_value » de l'ancien PIM : une ligne
   par valeur, colonnes `attribute`, `code`, `label[<langue>]`, `description[<langue>]` et `link[<type>]`
   (types de lien du type de valeur de la liste). Les noms de colonnes de l'ancien PIM (`attribute_code`,
@@ -583,9 +595,7 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
 - Modèle enrichi : la fiche charge la liste
   de chaque attribut affiché (une requête par liste).
-- Médias et liens : les médias n'ont pas de complétude ; la recherche ne filtre pas sur leurs valeurs
-  d'attributs ; l'import des médias télécharge une ligne à la fois, et il n'y a pas d'export des médias au
-  format de leur import ; les liens des nœuds et
+- Médias et liens : les médias n'ont pas de complétude ; les liens des nœuds et
   des valeurs de liste n'ont pas d'historique ; à l'import, un produit lié doit exister ou figurer dans le même
   lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
   type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).

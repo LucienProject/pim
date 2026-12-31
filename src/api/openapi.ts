@@ -90,6 +90,8 @@ export const ROUTES: Route[] = [
 
   { method: 'post', path: '/media', summary: 'Ajouter un fichier à la médiathèque', tag: 'Médias', query: S.MediaUpload, body: 'file', responses: { 201: S.Asset, 409: S.ApiError, 422: S.ApiError } },
   { method: 'get', path: '/media', summary: 'Médias, du plus récent au plus ancien', tag: 'Médias', query: S.MediaList, responses: { 200: S.AssetPage } },
+  { method: 'get', path: '/media/export', summary: 'Exporter les médias au format de leur import (CSV ou Excel)', tag: 'Médias', query: S.MediaExport, responses: { 200: 'csv', 422: S.ApiError } },
+  { method: 'post', path: '/media/search', summary: 'Chercher des médias, y compris sur leurs valeurs d’attributs', tag: 'Médias', body: S.MediaSearch, responses: { 200: S.AssetPage, 422: S.ApiError } },
   { method: 'get', path: '/media/{code}', summary: 'Lire un média et ses produits', tag: 'Médias', responses: { 200: S.AssetDetail, 404: S.ApiError } },
   { method: 'patch', path: '/media/{code}', summary: 'Modifier un média : nom, type, nœud, étiquettes, valeurs', tag: 'Médias', body: S.MediaPatch, responses: { 200: S.Asset, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
   { method: 'delete', path: '/media/{code}', summary: 'Supprimer un média (retiré des fiches)', tag: 'Médias', responses: { 204: null, 403: S.ApiError, 404: S.ApiError } },

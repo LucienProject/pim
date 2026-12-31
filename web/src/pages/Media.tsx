@@ -1,33 +1,39 @@
-import { ActionIcon, Alert, Anchor, Badge, Button, Card, Center, Grid, Group, Image, Loader, Modal, NavLink, ScrollArea, Select, SimpleGrid, Stack, Table, TagsInput, Text, TextInput, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Anchor, Badge, Button, Card, Center, Grid, Group, Image, Loader, Menu, Modal, NavLink, ScrollArea, SegmentedControl, Select, SimpleGrid, Stack, Table, TagsInput, Text, TextInput, Title, Tooltip } from '@mantine/core'
 import { Dropzone } from '@mantine/dropzone'
 import { notifications } from '@mantine/notifications'
 import { IconFile, IconFolder, IconPlus, IconSearch, IconTrash, IconUpload } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { api, raw, unwrap, type Schemas, type Value } from '../api/client'
+import { api, download, raw, unwrap, type Schemas, type Value } from '../api/client'
 import { labelOf, useDocumentType, useDocumentTypes, useLocales } from '../api/model'
 import { AttributeEditor, toPatch, type Edits } from '../components/AttributeEditor'
 import { LinksEditor } from '../components/LinksEditor'
+import { ValueInput } from '../components/ValueInput'
 import { useMe } from '../session'
 
 export type Asset = Schemas['Asset']
 const fail = (e: Error) => notifications.show({ color: 'red', message: e.message, autoClose: false })
 export const humanSize = (n: number) => n < 1024 ? `${n} o` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} Ko` : `${(n / 1024 ** 2).toFixed(1)} Mo`
 
-/** Filtres de la médiathèque : nœud de l'arbre des médias (« - » = non rangés), étiquettes, type (« - » = sans type). */
-export type AssetFilters = { folder?: string | null; tags?: string[]; type?: string | null }
+/**
+ * Filtres de la médiathèque : nœud de l'arbre des médias (« - » = non rangés), étiquettes, type (« - » = sans type),
+ * et valeurs d'attributs (même syntaxe que la recherche des produits).
+ */
+export type AssetFilters = { folder?: string | null; tags?: string[]; type?: string | null; filter?: Schemas['Filter'] }
+
+/** Critères de la liste, communs à la recherche et à l'export. */
+const criteria = (search: string, f: AssetFilters) => ({
+  ...(search ? { search } : {}), ...(f.folder ? { folder: f.folder } : {}), ...(f.tags?.length ? { tags: f.tags } : {}), ...(f.type ? { type: f.type } : {})
+})
 
 /** Médias par pages, avec recherche et filtres ; relus tant que des vignettes sont en cours de fabrication. */
 export function useAssets(search: string, filters: AssetFilters = {}) {
-  const query = {
-    ...(search ? { search } : {}), ...(filters.folder ? { folder: filters.folder } : {}),
-    ...(filters.tags?.length ? { tags: filters.tags.join(',') } : {}), ...(filters.type ? { type: filters.type } : {})
-  }
+  const body = { ...criteria(search, filters), ...(filters.filter ? { filter: filters.filter } : {}) }
   return useInfiniteQuery({
-    queryKey: ['media', query],
+    queryKey: ['media', body],
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => unwrap(api.GET('/media', { params: { query: { limit: 60, ...query, ...(pageParam ? { after: pageParam } : {}) } } })),
+    queryFn: ({ pageParam }) => unwrap(api.POST('/media/search', { body: { limit: 60, ...body, ...(pageParam ? { after: pageParam } : {}) } })),
     getNextPageParam: (last) => last.next ?? undefined,
     refetchInterval: (q) => (q.state.data?.pages.some((p) => p.items.some((a) => a.status === 'processing')) ? 1500 : false)
   })
@@ -79,9 +85,26 @@ export function MediaLibrary() {
   const [folder, setFolder] = useState<string | null>(null)
   const [tags, setTags] = useState<string[]>([])
   const [type, setType] = useState<string | null>(null)
+  const [valueFilter, setValueFilter] = useState<{ attribute: string | null; value: Value | null; filled: boolean }>({ attribute: null, value: null, filled: false })
   const [open, setOpen] = useState<string | null>(null)
   const { data: types = [] } = useDocumentTypes()
-  const assets = useAssets(search, { folder, tags, type })
+  const assetTypeDetails = useQueries({ queries: types.filter((t) => t.kind === 'asset').map((t) => ({
+    queryKey: ['document-type', t.code], staleTime: 5 * 60_000, queryFn: () => unwrap(api.GET('/document-types/{code}', { params: { path: { code: t.code } } }))
+  })) })
+  // Attributs des types de média : ceux sur lesquels filtrer.
+  const mediaAttributes = [...new Map(assetTypeDetails.flatMap((q) => q.data?.attributes ?? []).map((a) => [a.code, a])).values()]
+  const filterAttribute = mediaAttributes.find((a) => a.code === valueFilter.attribute)
+  const filter = filterAttribute && (valueFilter.filled
+    ? { attr: filterAttribute.code, op: 'exists' as const }
+    : valueFilter.value !== null && valueFilter.value !== '' ? { attr: filterAttribute.code, op: 'eq' as const, value: Array.isArray(valueFilter.value) ? valueFilter.value[0]! : valueFilter.value } : undefined)
+  const assets = useAssets(search, { folder, tags, type, filter })
+  const exportAs = (format: 'csv' | 'xlsx') => {
+    const q = new URLSearchParams({
+      format, ...Object.fromEntries(Object.entries(criteria(search, { folder, tags, type })).map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : String(v)])),
+      ...(filter ? { filter: JSON.stringify(filter) } : {})
+    })
+    download(`/media/export?${q}`, `medias.${format}`).catch(fail)
+  }
   const upload = useUpload(undefined, folder)
   const items = assets.data?.pages.flatMap((p) => p.items) ?? []
   const assetTypes = types.filter((t) => t.kind === 'asset')
@@ -89,8 +112,18 @@ export function MediaLibrary() {
     <Stack>
       <Group justify="space-between">
         <Title order={2}>Médias</Title>
-        <TextInput placeholder="Chercher par nom, code, fichier ou étiquette" leftSection={<IconSearch size={16} />} w={340} value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)} />
+        <Group>
+          <TextInput placeholder="Chercher par nom, code, fichier ou étiquette" leftSection={<IconSearch size={16} />} w={340} value={search}
+            onChange={(e) => setSearch(e.currentTarget.value)} />
+          {/* Les médias affichés, au format de leur import (Imports › Médias). */}
+          <Menu>
+            <Menu.Target><Button variant="default">Exporter</Button></Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item onClick={() => exportAs('csv')}>CSV</Menu.Item>
+              <Menu.Item onClick={() => exportAs('xlsx')}>Excel</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
       </Group>
       <Grid>
         <Grid.Col span={{ base: 12, md: 3 }}>
@@ -103,6 +136,26 @@ export function MediaLibrary() {
               <Select label="Type de média" placeholder="Tous les types" clearable value={type} onChange={setType}
                 data={[{ value: '-', label: 'Sans type' }, ...assetTypes.map((t) => ({ value: t.code, label: labelOf(t) }))]} />
             </Group>
+            {mediaAttributes.length > 0 && (
+              <Group align="flex-end" wrap="nowrap">
+                <Select label="Attribut" placeholder="Filtrer sur un attribut" clearable searchable w={240} value={valueFilter.attribute}
+                  data={mediaAttributes.map((a) => ({ value: a.code, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` }))}
+                  onChange={(v) => setValueFilter({ attribute: v, value: null, filled: false })} />
+                {filterAttribute && (
+                  <>
+                    <SegmentedControl size="xs" value={valueFilter.filled ? 'filled' : 'eq'} aria-label="Condition sur l'attribut"
+                      data={[{ value: 'eq', label: 'égal à' }, { value: 'filled', label: 'renseigné' }]}
+                      onChange={(v) => setValueFilter({ ...valueFilter, filled: v === 'filled' })} />
+                    {!valueFilter.filled && (
+                      <div style={{ flex: 1 }}>
+                        <ValueInput attribute={{ ...filterAttribute, dataType: filterAttribute.dataType === 'options' ? 'option' : filterAttribute.dataType }}
+                          value={valueFilter.value} label={`Valeur de ${filterAttribute.code}`} onChange={(v) => setValueFilter({ ...valueFilter, value: v })} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </Group>
+            )}
             {me.role !== 'reader' && (
               <Dropzone onDrop={(files) => upload.mutate(files)} loading={upload.isPending} maxSize={2 * 1024 ** 3}>
                 <Group justify="center" gap="sm" mih={60} style={{ pointerEvents: 'none' }}>

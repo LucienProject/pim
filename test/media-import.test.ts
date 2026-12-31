@@ -16,6 +16,9 @@ process.env.PIM_WORKER = 'inline'
 process.env.PIM_SWEEP_MS = '200'
 // Les fichiers viennent d'un serveur local : adresses internes permises pour ces essais (sauf le test qui les refuse).
 process.env.PIM_IMPORT_PRIVATE_URLS = '1'
+// Adresse publique de ce PIM : les exports y désignent les fichiers, l'import la reconnaît.
+process.env.PIM_PUBLIC_URL = 'https://pim.exemple.test'
+process.env.PIM_IMPORT_DOWNLOADS = '8'
 const dist = (path: string) => import(new URL(`../dist/${path}`, import.meta.url).href)
 const { createApp } = await dist('api/app.js') as typeof import('../src/api/app.ts')
 const M = await dist('datamodel.js') as typeof import('../src/datamodel.ts')
@@ -34,9 +37,16 @@ let hits = 0
 before(async () => {
   files.set('/visuels/tee.png', { type: 'image/png', body: await sharp({ create: { width: 40, height: 20, channels: 3, background: '#c00' } }).png().toBuffer() })
   files.set('/fiches/tee.pdf', { type: 'application/pdf', body: Buffer.from('%PDF-1.4\n% fiche technique\n') })
-  server = createServer((req, res) => {
+  server = createServer(async (req, res) => {
     hits++
     if (req.url === '/redirige') { res.writeHead(302, { location: '/visuels/tee.png' }); return res.end() }
+    // /lent/<ms>/<nom> : répond après un délai (téléchargements en parallèle).
+    const slow = /^\/lent\/(\d+)\/(.+)$/.exec(req.url ?? '')
+    if (slow) {
+      await new Promise((r) => setTimeout(r, Number(slow[1])))
+      res.writeHead(200, { 'content-type': 'application/pdf' })
+      return res.end(Buffer.from(`%PDF-1.4\n% ${slow[2]}\n`))
+    }
     const f = files.get(req.url ?? '')
     if (!f) { res.writeHead(404); return res.end() }
     res.writeHead(200, { 'content-type': f.type, 'content-length': f.body.length })
@@ -51,6 +61,7 @@ before(async () => {
   await M.createAttribute(t, { code: 'credit', dataType: 'text' })
   await M.createAttribute(t, { code: 'alt', dataType: 'text', localizable: true })
   await M.createAttribute(t, { code: 'usage', dataType: 'option', options: [{ code: 'web', labels: { fr_FR: 'Web' } }, { code: 'print' }] })
+  await M.createAttribute(t, { code: 'pages', dataType: 'number' })
   await M.createDocumentType(t, { code: 'bags' })
   admin = await createToken('mi', 'admin')
   app = await createApp()
@@ -96,7 +107,7 @@ async function ready(code: string) {
 
 test('liens portés par les médias : types de lien du type de média, contrôlés comme ceux des fiches', async () => {
   const type = await call({ method: 'POST', url: '/document-types', body: {
-    code: 'visuel', kind: 'asset', attributes: ['credit', 'alt', 'usage'],
+    code: 'visuel', kind: 'asset', attributes: ['credit', 'alt', 'usage', 'pages'],
     linkTypes: [{ code: 'produits', target: 'product', targetType: 'bags' }, { code: 'fiche', target: 'asset', maxItems: 1 }]
   } })
   assert.equal(type.status, 201, JSON.stringify(type.body))
@@ -192,4 +203,65 @@ test('téléchargement : adresses internes et schémas autres que http(s) refus�
   } finally {
     process.env.PIM_IMPORT_PRIVATE_URLS = '1'
   }
+})
+
+test('export des médias : au format de l’import, réimportable sans rien changer ni télécharger', async () => {
+  const csv = await call({ url: '/media/export' })
+  assert.equal(csv.status, 200)
+  const lines = csv.raw.toString('utf8').replace('\uFEFF', '').trim().split('\r\n')
+  assert.equal(lines[0], 'code,url,file_name,name,type,folder,tags,credit,alt[fr_FR],usage,pages,link[produits],link[fiche]')
+  assert.ok(lines.includes('tee-fiche,https://pim.exemple.test/v1/media/tee-fiche/file,tee.pdf,Fiche technique,visuel,,,,,,,,'), lines.join('\n'))
+  const tee = lines.find((l) => l.startsWith('tee,'))!
+  assert.equal(tee, 'tee,https://pim.exemple.test/v1/media/tee/file,tee.png,,visuel,,été|rouge,Studio Nord,Tee-shirt,web,,SAC-1,tee-fiche')
+  const before = hits
+  const again = await importCsv('reimport.csv', csv.raw.toString('utf8'))
+  assert.deepEqual(again.counts, { rows: lines.length - 1, created: 0, updated: 0, unchanged: lines.length - 1, failed: 0 }, JSON.stringify(again.errors))
+  assert.equal(hits, before, 'les fichiers de ce PIM se relisent sur place')
+  const fromExcel = await call({ url: '/media/export?format=xlsx&type=visuel' })
+  const draft = await call({ method: 'POST', url: '/imports?kind=media&name=medias.xlsx', raw: fromExcel.raw, type: 'application/octet-stream' })
+  assert.equal((await call({ method: 'POST', url: `/imports/${draft.body.id}/run`, body: {} })).status, 202)
+  for (let i = 0; i < 200 && ['queued', 'running'].includes((await call({ url: `/imports/${draft.body.id}` })).body.status); i++) await new Promise((r) => setTimeout(r, 25))
+  assert.deepEqual((await call({ url: `/imports/${draft.body.id}` })).body.counts, { rows: 2, created: 0, updated: 0, unchanged: 2, failed: 0 })
+  // L'URL d'un autre média de ce PIM en recopie le fichier.
+  const copy = await importCsv('copie.csv', 'code,url\ncopie-tee,https://pim.exemple.test/v1/media/tee/file\nfantome,https://pim.exemple.test/v1/media/absent/file\n')
+  assert.deepEqual(copy.counts, { rows: 2, created: 1, updated: 0, unchanged: 0, failed: 1 })
+  assert.match(copy.errors[0].message, /média « absent » de ce PIM : média introuvable/)
+  assert.equal((await ready('copie-tee')).checksum, (await call({ url: '/media/tee' })).body.checksum)
+})
+
+test('import : téléchargements en parallèle, écritures dans l’ordre du fichier', async () => {
+  // La première ligne est la plus lente ; la deuxième la lie quand même : les écritures suivent l'ordre du fichier.
+  const rows = [`lent-0,${base}/lent/400/a,visuel,,`, `lent-1,${base}/lent/50/b,visuel,lent-0,`]
+  for (let i = 2; i < 8; i++) rows.push(`lent-${i},${base}/lent/300/${i},visuel,,`)
+  const started = Date.now()
+  const r = await importCsv('lents.csv', ['code,url,type,link[fiche],tags', ...rows].join('\n'))
+  const elapsed = Date.now() - started
+  assert.deepEqual(r.counts, { rows: 8, created: 8, updated: 0, unchanged: 0, failed: 0 }, JSON.stringify(r.errors))
+  assert.ok(elapsed < 1500, `8 fichiers de 300 à 400 ms en ${elapsed} ms : téléchargés en parallèle`)
+  assert.deepEqual((await call({ url: '/media/lent-1' })).body.links, { fiche: ['lent-0'] })
+})
+
+test('recherche des médias sur leurs valeurs d’attributs : même syntaxe que les produits', async () => {
+  await call({ method: 'PATCH', url: '/media/tee-fiche', body: { values: { usage: 'print', pages: 12, credit: 'Atelier' }, translations: { fr_FR: { alt: 'Fiche' } } } })
+  await call({ method: 'PATCH', url: '/media/lent-0', body: { values: { pages: 3 } } })
+  const find = async (body: object) => {
+    const r = await call({ method: 'POST', url: '/media/search', body: { limit: 500, ...body } })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    return r.body.items.map((a: any) => a.code).sort()
+  }
+  // copie-tee n'a repris que le fichier de tee, pas sa description.
+  assert.deepEqual(await find({ filter: { attr: 'credit', op: 'eq', value: 'Studio Nord' } }), ['tee'])
+  assert.deepEqual(await find({ filter: { attr: 'usage', op: 'in', value: ['web', 'print'] } }), ['tee', 'tee-fiche'])
+  assert.deepEqual(await find({ filter: { attr: 'pages', op: 'between', min: 5, max: 20 } }), ['tee-fiche'])
+  assert.deepEqual(await find({ filter: { attr: 'alt', locale: 'fr_FR', op: 'eq', value: 'Fiche' } }), ['tee-fiche'])
+  assert.deepEqual(await find({ filter: { attr: 'alt', op: 'exists' } }), ['tee', 'tee-fiche'], 'attribut traduit : toute langue')
+  assert.deepEqual(await find({ filter: { all: [{ attr: 'pages', op: 'exists' }, { not: { attr: 'usage', op: 'eq', value: 'print' } }] } }), ['lent-0'])
+  // Avec les autres filtres de la médiathèque.
+  assert.deepEqual(await find({ tags: ['rouge'], filter: { attr: 'credit', op: 'exists' } }), ['tee'])
+  // L'export reprend le même filtre (en JSON dans l'URL).
+  const exported = await call({ url: `/media/export?filter=${encodeURIComponent(JSON.stringify({ attr: 'pages', op: 'between', min: 5 }))}` })
+  assert.deepEqual(exported.raw.toString('utf8').trim().split('\r\n').slice(1).map((l) => l.split(',')[0]), ['tee-fiche'])
+  assert.equal((await call({ url: '/media/export?filter=pas-du-json' })).status, 422)
+  assert.equal((await call({ method: 'POST', url: '/media/search', body: { filter: { category: 'x' } } })).status, 422)
+  assert.equal((await call({ method: 'POST', url: '/media/search', body: { filter: { attr: 'credit', op: 'between', min: 1 } } })).status, 422)
 })
