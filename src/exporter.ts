@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type pg from 'pg'
 import yazl from 'yazl'
+import { optionCsv, optionSheet } from './options-export.ts'
 import { withTenant, type Tenant } from './db.ts'
 import { es, searchAll } from './es.ts'
 import { compile, type Filter } from './filter.ts'
@@ -281,15 +282,22 @@ async function writeZip(
   add('affectations.csv', () => membershipFile(c, runId))
   const types = await c.query<{ id: number }>(
     'SELECT DISTINCT document_type_id AS id FROM export_product WHERE run_id = $1 ORDER BY 1', [runId])
+  const lists = new Set<number>()
   for (const { id } of types.rows) {
     const { rows } = await c.query<{ attribute_id: number }>(
       'SELECT attribute_id FROM document_type_attribute WHERE document_type_id = $1 ORDER BY position, attribute_id', [id])
     const attributes = rows.map((r) => model.attributes.get(r.attribute_id)!)
       .filter((a) => !selection.attributes || selection.attributes.has(a.id))
+    for (const a of attributes) if (a.options) lists.add(a.id)
     const type = model.types.get(id)!
     add(`${type.kind === 'variant' ? 'variantes' : 'produits'}_${type.code}.${format}`, () => productFile(c, runId, id, model, attributes, selection.locales, format))
   }
   add('medias.csv', () => mediaFile(c, runId))
+  // Libellés, descriptions et liens des valeurs des listes exportées : les fichiers produits n'en portent que les codes.
+  if (lists.size) {
+    const query = async <T,>(sql: string, params: unknown[]) => (await c.query(sql, params)).rows as T[]
+    add('valeurs.csv', () => optionCsv(optionSheet(query, model, [...lists], selection.locales.map((l) => l.code))))
+  }
   if (previous !== undefined) add('differentiel.csv', () => deltaFile(c, runId, previous))
   zip.end()
   await pipeline(output, createWriteStream(path))

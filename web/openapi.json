@@ -2078,6 +2078,17 @@
             },
             "description": "libellé par code de langue"
           },
+          "descriptions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "description": "description par code de langue"
+          },
           "links": {
             "type": "object",
             "propertyNames": {
@@ -2095,6 +2106,7 @@
         "required": [
           "code",
           "labels",
+          "descriptions",
           "links"
         ]
       },
@@ -2114,6 +2126,17 @@
               "maxLength": 255
             },
             "description": "libellé par code de langue"
+          },
+          "descriptions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "description": "description par code de langue"
           },
           "position": {
             "type": "integer",
@@ -2153,6 +2176,17 @@
               "maxLength": 255
             },
             "description": "libellé par code de langue"
+          },
+          "descriptions": {
+            "description": "remplacent toutes les descriptions",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 4000
+            }
           },
           "position": {
             "description": "rang, 1 = première",
@@ -2553,7 +2587,8 @@
             "type": "string",
             "enum": [
               "products",
-              "categories"
+              "categories",
+              "options"
             ]
           },
           "fileName": {
@@ -2905,6 +2940,7 @@
                   "parent",
                   "position",
                   "active",
+                  "attribute",
                   "ignore"
                 ]
               }
@@ -2919,7 +2955,10 @@
             "properties": {
               "field": {
                 "type": "string",
-                "const": "label"
+                "enum": [
+                  "label",
+                  "description"
+                ]
               },
               "locale": {
                 "type": "string"
@@ -2929,7 +2968,8 @@
               "field",
               "locale"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "libellé (arborescence, listes) ou description (listes) traduits"
           },
           {
             "type": "object",
@@ -6021,6 +6061,90 @@
         }
       }
     },
+    "/value-lists/export": {
+      "get": {
+        "summary": "Télécharger les listes de valeurs (format de leur import)",
+        "tags": [
+          "Modèle"
+        ],
+        "operationId": "getValueListsExport",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "type": "string",
+              "enum": [
+                "csv",
+                "xlsx"
+              ]
+            }
+          },
+          {
+            "name": "attributes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "codes des attributs liste, séparés par des virgules (toutes les listes par défaut)",
+              "type": "string"
+            }
+          },
+          {
+            "name": "locales",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "langues, séparées par des virgules (toutes par défaut)",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fichier CSV",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non authentifié : session, jeton ou identifiants invalides",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Données ou règle refusées",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/attributes/{code}/options": {
       "get": {
         "summary": "Valeurs d'une liste",
@@ -7985,7 +8109,8 @@
               "type": "string",
               "enum": [
                 "products",
-                "categories"
+                "categories",
+                "options"
               ]
             }
           },

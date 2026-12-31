@@ -27,7 +27,9 @@ export type DocumentTypeView = {
   groups: GroupView[]; completeness: CompletenessView[]; linkTypes: LinkTypeView[]; attributes: TypeAttributeView[]
 }
 /** Valeur de liste ; links : liens par type de lien du type de valeur de l'attribut. */
-export type OptionView = { code: string; labels: Labels; links: Record<string, string[]> }
+export type OptionView = { code: string; labels: Labels; descriptions: Labels; links: Record<string, string[]> }
+/** Valeur en écriture ; une langue absente des libellés ou des descriptions ne change pas. */
+export type OptionInput = { labels?: Labels; descriptions?: Labels; position?: number; links?: LinksInput }
 /** En entrée, les libellés sont facultatifs. */
 type Labelled = { code: string; labels?: Labels }
 /** Règles telles que reçues : une règle à null est retirée. */
@@ -266,15 +268,15 @@ export async function listOptions(t: Tenant, attribute: string): Promise<OptionV
   return withTenant(t, async (c) => {
     const model = await loadModel(c)
     const a = listAttribute(model, attribute)
-    const { rows } = await c.query<{ id: number; code: string; labels: Labels }>(
-      'SELECT id, code, labels FROM attribute_option WHERE attribute_id = $1 ORDER BY position, id', [a.id])
+    const { rows } = await c.query<{ id: number; code: string; labels: Labels; descriptions: Labels }>(
+      'SELECT id, code, labels, descriptions FROM attribute_option WHERE attribute_id = $1 ORDER BY position, id', [a.id])
     const links = await optionLinks(c, model, a.id)
-    return rows.map((o) => ({ code: o.code, labels: o.labels, links: links.get(o.id) ?? {} }))
+    return rows.map((o) => ({ code: o.code, labels: o.labels, descriptions: o.descriptions, links: links.get(o.id) ?? {} }))
   })
 }
 
 /** Liens des valeurs d'une liste (toutes, ou une seule), par valeur. */
-async function optionLinks(c: pg.ClientBase, model: Model, attributeId: number, optionId?: number): Promise<Map<number, Record<string, string[]>>> {
+export async function optionLinks(c: pg.ClientBase, model: Model, attributeId: number, optionId?: number): Promise<Map<number, Record<string, string[]>>> {
   const { rows } = await c.query<{ option_id: number; link_type_id: number; code: string }>(
     `SELECT l.option_id, l.link_type_id, coalesce(p.code, s.code) AS code FROM option_link l
      JOIN attribute_option o ON o.id = l.option_id
@@ -286,42 +288,72 @@ async function optionLinks(c: pg.ClientBase, model: Model, attributeId: number, 
 }
 
 async function readOption(c: pg.ClientBase, model: Model, attributeId: number, code: string): Promise<OptionView> {
-  const { rows: [o] } = await c.query<{ id: number; code: string; labels: Labels }>(
-    'SELECT id, code, labels FROM attribute_option WHERE attribute_id = $1 AND code = $2', [attributeId, code])
-  return { code: o!.code, labels: o!.labels, links: (await optionLinks(c, model, attributeId, o!.id)).get(o!.id) ?? {} }
+  const { rows: [o] } = await c.query<{ id: number; code: string; labels: Labels; descriptions: Labels }>(
+    'SELECT id, code, labels, descriptions FROM attribute_option WHERE attribute_id = $1 AND code = $2', [attributeId, code])
+  return { code: o!.code, labels: o!.labels, descriptions: o!.descriptions, links: (await optionLinks(c, model, attributeId, o!.id)).get(o!.id) ?? {} }
 }
 
 /** Liens d'une valeur : il faut un type de valeur sur l'attribut, dont ils suivent les types de lien. */
-async function writeOptionLinks(c: pg.ClientBase, model: Model, a: Attribute, code: string, links: LinksInput) {
-  if (!Object.keys(links).length) return
+async function writeOptionLinks(c: pg.ClientBase, model: Model, a: Attribute, code: string, links: LinksInput): Promise<boolean> {
+  if (!Object.keys(links).length) return false
   if (a.value_type_id === null) throw new InvalidError(`« ${a.code} » n'a pas de type de valeur : ses valeurs ne portent pas de liens`)
   const { rows: [o] } = await c.query<{ id: number }>('SELECT id FROM attribute_option WHERE attribute_id = $1 AND code = $2', [a.id, code])
-  await writeLinks(c, model, LINKS.option, { id: o!.id, typeId: a.value_type_id }, links)
+  return (await writeLinks(c, model, LINKS.option, { id: o!.id, typeId: a.value_type_id }, links)).length > 0
 }
 
 /** Ajoute une valeur, en dernier ou à la position donnée (1 = première). */
-export async function createOption(t: Tenant, attribute: string, input: Labelled & { position?: number; links?: LinksInput }): Promise<OptionView> {
+export async function createOption(t: Tenant, attribute: string, input: OptionInput & { code: string }): Promise<OptionView> {
   return editModel(t, async (c, model) => {
     const a = listAttribute(model, attribute)
     if (a.options!.has(input.code)) throw new ConflictError(`la valeur « ${input.code} » existe déjà dans « ${attribute} »`)
-    const { rows: pending } = await c.query(
-      `SELECT 1 FROM value_purge WHERE status = 'pending' AND attribute_id = $1 AND option_code = $2 LIMIT 1`, [a.id, input.code])
-    if (pending.length) throw new ConflictError(`effacement de l'ancienne valeur « ${input.code} » en cours : réessayez une fois terminé`)
-    const { rows: [last] } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM attribute_option WHERE attribute_id = $1', [a.id])
-    await insertOption(c, model, a.id, input, last!.n + 1)
-    if (input.position !== undefined) await moveOption(c, a.id, input.code, input.position)
-    if (input.links) await writeOptionLinks(c, model, a, input.code, input.links)
+    await saveOption(c, model, a, input.code, input, false)
     return readOption(c, model, a.id, input.code)
   })
 }
 
-export async function patchOption(t: Tenant, attribute: string, option: string, patch: { labels?: Labels; position?: number; links?: LinksInput }): Promise<OptionView> {
+/**
+ * Crée (en dernier, ou au rang donné) ou met à jour une valeur ; rend ce qui s'est passé. Sert à l'API et à
+ * l'import. Les libellés et descriptions fournis remplacent ceux de leur langue (vide = retiré), les autres
+ * langues ne changent pas. À appeler sous le verrou du modèle.
+ */
+export async function saveOption(c: pg.ClientBase, model: Model, a: Attribute, code: string, input: OptionInput, exists: boolean): Promise<'created' | 'updated' | 'unchanged'> {
+  let changed = false
+  if (!exists) {
+    const { rows: pending } = await c.query(
+      `SELECT 1 FROM value_purge WHERE status = 'pending' AND attribute_id = $1 AND option_code = $2 LIMIT 1`, [a.id, code])
+    if (pending.length) throw new ConflictError(`effacement de l'ancienne valeur « ${code} » en cours : réessayez une fois terminé`)
+    // En une requête, en fin de liste : l'import en crée des milliers.
+    await insertOption(c, model, a.id, { code, labels: input.labels, descriptions: input.descriptions })
+  } else if (input.labels || input.descriptions) {
+    const { rows: [o] } = await c.query<{ labels: Labels; descriptions: Labels }>(
+      'SELECT labels, descriptions FROM attribute_option WHERE attribute_id = $1 AND code = $2', [a.id, code])
+    const labels = merged(o!.labels, input.labels && labelsOf(model, input.labels, input.labels))
+    const descriptions = merged(o!.descriptions, input.descriptions && textsOf(model, input.descriptions, 'description', 4000))
+    if (JSON.stringify(labels) !== JSON.stringify(o!.labels) || JSON.stringify(descriptions) !== JSON.stringify(o!.descriptions)) {
+      await c.query('UPDATE attribute_option SET labels = $3, descriptions = $4 WHERE attribute_id = $1 AND code = $2', [a.id, code, labels, descriptions])
+      changed = true
+    }
+  }
+  if (input.position !== undefined) await moveOption(c, a.id, code, input.position)
+  if (input.links && Object.keys(input.links).length) changed = (await writeOptionLinks(c, model, a, code, input.links)) || changed
+  return !exists ? 'created' : changed || input.position !== undefined ? 'updated' : 'unchanged'
+}
+
+/** Langues fournies : remplacées, ou retirées si vides ; les autres sont gardées. */
+function merged(current: Labels, next: { kept: Labels; cleared: string[] } | undefined): Labels {
+  if (!next) return current
+  const out: Labels = { ...current, ...next.kept }
+  for (const locale of next.cleared) delete out[locale]
+  return out
+}
+
+/** Les libellés (ou descriptions) envoyés remplacent tous ceux de la valeur, comme pour un attribut. */
+export async function patchOption(t: Tenant, attribute: string, option: string, patch: OptionInput): Promise<OptionView> {
   return editModel(t, async (c, model) => {
     const a = listAttribute(model, attribute)
     if (!a.options!.has(option)) throw new NotFoundError(`valeur « ${option} » introuvable dans « ${attribute} »`)
-    if (patch.labels) await c.query('UPDATE attribute_option SET labels = $3 WHERE attribute_id = $1 AND code = $2', [a.id, option, labelsOf(model, patch.labels)])
-    if (patch.position !== undefined) await moveOption(c, a.id, option, patch.position)
-    if (patch.links) await writeOptionLinks(c, model, a, option, patch.links)
+    const full = (texts?: Labels) => texts && { ...Object.fromEntries([...model.byCode.locales.keys()].map((l) => [l, ''])), ...texts }
+    await saveOption(c, model, a, option, { ...patch, labels: full(patch.labels), descriptions: full(patch.descriptions) }, true)
     return readOption(c, model, a.id, option)
   })
 }
@@ -341,20 +373,23 @@ export async function deleteOption(t: Tenant, attribute: string, option: string)
   })
 }
 
-function listAttribute(model: Model, code: string) {
+export function listAttribute(model: Model, code: string) {
   const a = model.byCode.attributes.get(code)
   if (!a) throw new NotFoundError(`attribut « ${code} » introuvable`)
   if (!LISTS.has(a.data_type)) throw new InvalidError(`« ${code} » n'est pas une liste de valeurs (${a.data_type})`)
   return a
 }
 
-async function insertOption(c: pg.ClientBase, model: Model, attributeId: number, o: Labelled, position: number) {
+/** Ajoute une valeur, au rang donné ou en fin de liste ; les libellés et descriptions vides sont ignorés. */
+async function insertOption(c: pg.ClientBase, model: Model, attributeId: number, o: Labelled & { descriptions?: Labels }, position?: number) {
   // Le code entre dans les cellules d'import et d'export : pas de séparateur de choix multiple.
   if (!o.code || o.code.length > 255 || o.code.includes('|') || o.code.trim() !== o.code) {
     throw new InvalidError(`code de valeur « ${o.code} » invalide : 255 caractères au plus, sans « | » ni espace au bord`)
   }
-  await c.query('INSERT INTO attribute_option (attribute_id, code, labels, position) VALUES ($1, $2, $3, $4)',
-    [attributeId, o.code, labelsOf(model, o.labels ?? {}), position])
+  await c.query(
+    `INSERT INTO attribute_option (attribute_id, code, labels, descriptions, position)
+     VALUES ($1, $2, $3, $4, coalesce($5, (SELECT coalesce(max(position), 0) + 1 FROM attribute_option WHERE attribute_id = $1)))`,
+    [attributeId, o.code, labelsOf(model, o.labels ?? {}), textsOf(model, o.descriptions ?? {}, 'description', 4000).kept, position ?? null])
 }
 
 /** Place la valeur au rang demandé et renumérote la liste. */
@@ -507,7 +542,7 @@ function variantTypeOf(model: Model, kind: TypeKind, code: string | null): numbe
  * Écriture du modèle, sérialisée par client : un verrou évite que deux modifications simultanées
  * partent du même modèle (ex. deux ajouts d'attribut au même type).
  */
-async function editModel<T>(t: Tenant, work: (c: pg.ClientBase, model: Model) => Promise<T>): Promise<T> {
+export async function editModel<T>(t: Tenant, work: (c: pg.ClientBase, model: Model) => Promise<T>): Promise<T> {
   return withTenant(t, async (c) => {
     await c.query(`SELECT pg_advisory_xact_lock(hashtext('pim.model'))`)
     return work(c, await loadModel(c))
@@ -724,15 +759,25 @@ function rulesOf(dataType: DataType, rules: RulesInput): Rules {
   return out
 }
 
-function labelsOf(model: Model, labels: Labels): Labels {
-  const out: Labels = {}
-  for (const [locale, label] of Object.entries(labels)) {
-    if (!model.byCode.locales.has(locale)) throw new InvalidError(`langue « ${locale} » inconnue dans les libellés`)
-    const text = label.trim()
-    if (text.length > 255) throw new InvalidError(`libellé trop long en « ${locale} » (255 caractères au plus)`)
-    if (text) out[locale] = text
+function labelsOf(model: Model, labels: Labels): Labels
+function labelsOf(model: Model, labels: Labels, split: Labels): { kept: Labels; cleared: string[] }
+function labelsOf(model: Model, labels: Labels, split?: Labels): Labels | { kept: Labels; cleared: string[] } {
+  const r = textsOf(model, labels, 'libellé', 255)
+  return split ? r : r.kept
+}
+
+/** Textes par langue, contrôlés et sans espaces au bord ; les langues vides sont à retirer. */
+function textsOf(model: Model, texts: Labels, what: string, max: number): { kept: Labels; cleared: string[] } {
+  const kept: Labels = {}
+  const cleared: string[] = []
+  for (const [locale, value] of Object.entries(texts)) {
+    if (!model.byCode.locales.has(locale)) throw new InvalidError(`langue « ${locale} » inconnue (${what})`)
+    const text = value.trim()
+    if (text.length > max) throw new InvalidError(`${what} trop long en « ${locale} » (${max} caractères au plus)`)
+    if (text) kept[locale] = text
+    else cleared.push(locale)
   }
-  return out
+  return { kept, cleared }
 }
 
 export async function listChannels(t: Tenant) {

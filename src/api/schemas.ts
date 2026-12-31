@@ -70,15 +70,22 @@ const dataType = z.enum(['text', 'option', 'options', 'number', 'boolean', 'date
 const kind = z.enum(['product', 'category', 'variant', 'value'])
 const variantType = z.string().nullable().optional().describe('types de produit : type de variante accepté (nature « variant »), ou null')
 const Labels = z.record(z.string(), z.string().max(255)).describe('libellé par code de langue')
+const Descriptions = z.record(z.string(), z.string().max(4000)).describe('description par code de langue')
 const bound = z.union([z.number(), z.string()]).nullable().optional()
 export const Rules = z.strictObject({
   maxLength: z.number().int().min(1).nullable().optional().describe('texte'),
   decimals: z.number().int().min(0).max(10).nullable().optional().describe('nombre'),
   min: bound.describe('nombre, ou date AAAA-MM-JJ'), max: bound.describe('nombre, ou date AAAA-MM-JJ')
 }).describe('règles de validation, selon le type de données')
-export const Option = z.object({ code: z.string(), labels: Labels, links: z.record(z.string(), z.array(z.string())).describe("liens par type de lien du type de valeur de l'attribut") })
-export const OptionCreate = z.strictObject({ code: z.string(), labels: Labels.optional(), position: z.number().int().min(1).optional(), links: links.optional() })
-export const OptionPatch = z.strictObject({ labels: Labels.optional(), position: z.number().int().min(1).optional().describe('rang, 1 = première'), links: links.optional().describe('une liste remplace celle du type de lien') })
+export const Option = z.object({ code: z.string(), labels: Labels, descriptions: Descriptions, links: z.record(z.string(), z.array(z.string())).describe("liens par type de lien du type de valeur de l'attribut") })
+export const OptionCreate = z.strictObject({ code: z.string(), labels: Labels.optional(), descriptions: Descriptions.optional(), position: z.number().int().min(1).optional(), links: links.optional() })
+const codeList = z.string().transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean))
+export const OptionExport = z.strictObject({
+  format: z.enum(['csv', 'xlsx']).default('csv'),
+  attributes: codeList.optional().describe('codes des attributs liste, séparés par des virgules (toutes les listes par défaut)'),
+  locales: codeList.optional().describe('langues, séparées par des virgules (toutes par défaut)')
+})
+export const OptionPatch = z.strictObject({ labels: Labels.optional(), descriptions: Descriptions.optional().describe('remplacent toutes les descriptions'), position: z.number().int().min(1).optional().describe('rang, 1 = première'), links: links.optional().describe('une liste remplace celle du type de lien') })
 const Group = z.strictObject({
   code: z.string(), labels: Labels.optional(), parent: z.string().nullable().optional().describe('groupe englobant, trois niveaux au plus sous le type')
 })
@@ -154,12 +161,12 @@ export const Page = z.strictObject({
 })
 
 export const ImportUpload = z.strictObject({
-  kind: z.enum(['products', 'categories']).default('products'),
+  kind: z.enum(['products', 'categories', 'options']).default('products'),
   name: z.string().regex(/\.(csv|txt|xlsx)$/i, 'nom de fichier en .csv ou .xlsx attendu')
 })
 export const Target = z.union([
-  z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'ignore']) }),
-  z.strictObject({ field: z.literal('label'), locale: z.string() }),
+  z.strictObject({ field: z.enum(['code', 'type', 'category', 'parent', 'position', 'active', 'attribute', 'ignore']) }),
+  z.strictObject({ field: z.enum(['label', 'description']), locale: z.string() }).describe('libellé (arborescence, listes) ou description (listes) traduits'),
   z.strictObject({ attribute: z.string(), locale: z.string().optional() }),
   z.strictObject({ link: z.string() }).describe('type de lien : codes liés séparés par « | »')
 ])
@@ -239,7 +246,7 @@ export const Export = z.object({
 const RowError = z.object({ line: z.number().int(), column: z.string().optional(), code: z.string().optional(), message: z.string() })
 const Counts = z.object({ rows: z.number().int(), created: z.number().int(), updated: z.number().int(), unchanged: z.number().int(), failed: z.number().int() })
 export const Import = z.object({
-  id: z.number().int(), kind: z.enum(['products', 'categories']), fileName: z.string(), format: z.enum(['csv', 'xlsx']),
+  id: z.number().int(), kind: z.enum(['products', 'categories', 'options']), fileName: z.string(), format: z.enum(['csv', 'xlsx']),
   status: z.enum(['draft', 'queued', 'running', 'done', 'failed']), dryRun: z.boolean(),
   analysis: z.object({
     header: z.array(z.string()), separator: z.string().optional(), encoding: z.string().optional(),

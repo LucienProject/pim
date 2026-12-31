@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, StreamableFile } from '@nestjs/common'
 import type { z } from 'zod'
 import {
   createAttribute, createDocumentType, createLocale, createOption, deleteAttribute, deleteDocumentType, deleteLocale, deleteOption,
@@ -6,12 +6,13 @@ import {
   patchDocumentType, patchLocale, patchOption
 } from '../datamodel.ts'
 import type { Tenant } from '../db.ts'
+import { openOptionExport } from '../options-export.ts'
 import { listPurges } from '../purge.ts'
 import { enqueue } from '../queue.ts'
 import { Ctx, Public, requireFullAccess, type Pim } from './context.ts'
 import { openApiDocument } from './openapi.ts'
 import {
-  AttributeCreate, AttributePatch, DocumentTypeCreate, DocumentTypePatch, LocaleCreate, LocalePatch, OptionCreate, OptionPatch, Page
+  AttributeCreate, AttributePatch, DocumentTypeCreate, DocumentTypePatch, LocaleCreate, LocalePatch, OptionCreate, OptionExport, OptionPatch, Page
 } from './schemas.ts'
 import { Zod } from './zod.pipe.ts'
 
@@ -107,6 +108,15 @@ export class ModelController {
   }
 
   // ---- Valeurs d'une liste ----
+
+  /** Toutes les listes (ou certaines), au format de leur import : CSV ou Excel. */
+  @Get('value-lists/export')
+  async exportOptions(@Ctx() pim: Pim, @Query(new Zod(OptionExport)) q: z.infer<typeof OptionExport>) {
+    const stream = await openOptionExport(pim.tenant, q)
+    return q.format === 'xlsx'
+      ? new StreamableFile(stream, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', disposition: 'attachment; filename="listes-de-valeurs.xlsx"' })
+      : new StreamableFile(stream, { type: 'text/csv; charset=utf-8', disposition: 'attachment; filename="listes-de-valeurs.csv"' })
+  }
 
   @Get('attributes/:code/options')
   options(@Ctx() pim: Pim, @Param('code') code: string) { return listOptions(pim.tenant, code) }

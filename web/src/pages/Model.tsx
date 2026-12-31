@@ -1,13 +1,13 @@
 import {
-  ActionIcon, Alert, Badge, Button, Card, Grid, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Switch, Table, Tabs,
-  Text, TextInput, Title
+  ActionIcon, Alert, Badge, Button, Card, Grid, Group, Menu, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Switch, Table, Tabs,
+  Text, Textarea, TextInput, Title
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconArrowDown, IconArrowUp, IconLink, IconSearch, IconX } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconLink, IconNotes, IconSearch, IconX } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { api, unwrap, type Attribute, type Schemas } from '../api/client'
+import { api, download, unwrap, type Attribute, type Schemas } from '../api/client'
 import { groupTree, isList, labelOf, useAttributes, useDocumentType, useDocumentTypes, useLocales, useOptions, usePurges } from '../api/model'
 import { LinksEditor } from '../components/LinksEditor'
 
@@ -98,6 +98,14 @@ function Attributes({ locale }: { locale: string }) {
           onChange={(e) => setSearch(e.currentTarget.value)} />
         <Group>
           <Text size="sm" c="dimmed">{attributes.length} / 10 000 attributs</Text>
+          {/* Toutes les listes de valeurs, au format de leur import (Imports › Listes de valeurs). */}
+          <Menu>
+            <Menu.Target><Button variant="default">Exporter les listes</Button></Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item onClick={() => download('/value-lists/export?format=csv', 'listes-de-valeurs.csv').catch(fail)}>CSV</Menu.Item>
+              <Menu.Item onClick={() => download('/value-lists/export?format=xlsx', 'listes-de-valeurs.xlsx').catch(fail)}>Excel</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
           <Button onClick={add.open}>Nouvel attribut</Button>
         </Group>
       </Group>
@@ -302,12 +310,17 @@ function OptionsEditor({ attribute, valueType, locale }: { attribute: string; va
                   <TextInput size="xs" defaultValue={o.labels[locale] ?? ''} placeholder={`Libellé (${locale})`} aria-label={`Libellé de ${o.code}`}
                     onBlur={(e) => e.currentTarget.value !== (o.labels[locale] ?? '') && patch.mutate({ option: o.code, labels: { ...o.labels, [locale]: e.currentTarget.value } })} />
                 </Table.Td>
-                <Table.Td w={linkTypes.length ? 150 : 100}>
+                <Table.Td w={linkTypes.length ? 150 : 120}>
                   <Group gap={2} wrap="nowrap" justify="flex-end">
-                    {linkTypes.length > 0 && (
-                      <Button size="compact-xs" variant="subtle" leftSection={<IconLink size={12} />} onClick={() => setLinking(o.code)} aria-label={`Liens de ${o.code}`}>
+                    {/* Description et liens de la valeur. */}
+                    {linkTypes.length > 0 ? (
+                      <Button size="compact-xs" variant="subtle" leftSection={<IconLink size={12} />} onClick={() => setLinking(o.code)} aria-label={`Détails de ${o.code}`}>
                         {Object.values(o.links).reduce((n, x) => n + x.length, 0)}
                       </Button>
+                    ) : (
+                      <ActionIcon size="sm" variant="subtle" color={o.descriptions[locale] ? 'blue' : 'gray'} onClick={() => setLinking(o.code)} aria-label={`Détails de ${o.code}`}>
+                        <IconNotes size={12} />
+                      </ActionIcon>
                     )}
                     <ActionIcon size="sm" variant="subtle" color="gray" disabled={i === 0} onClick={() => patch.mutate({ option: o.code, position: i })} aria-label={`Monter ${o.code}`}><IconArrowUp size={12} /></ActionIcon>
                     <ActionIcon size="sm" variant="subtle" color="gray" disabled={i === options.length - 1} onClick={() => patch.mutate({ option: o.code, position: i + 2 })} aria-label={`Descendre ${o.code}`}><IconArrowDown size={12} /></ActionIcon>
@@ -335,24 +348,33 @@ function OptionsEditor({ attribute, valueType, locale }: { attribute: string; va
   )
 }
 
-/** Liens d'une valeur, selon les types de lien du type de valeur de l'attribut. */
+/** Description (dans la langue choisie) et liens d'une valeur, selon les types de lien du type de valeur de l'attribut. */
 function OptionLinks({ attribute, option, linkTypes, locale, onClose, onSaved }: {
   attribute: string; option: Schemas['Option']; linkTypes: Schemas['DocumentType']['linkTypes']; locale: string; onClose: () => void; onSaved: () => void
 }) {
   const [edits, setEdits] = useState<Record<string, string[]>>({})
+  const [description, setDescription] = useState(option.descriptions[locale] ?? '')
+  const describedChanged = description !== (option.descriptions[locale] ?? '')
   const save = useMutation({
-    mutationFn: () => unwrap(api.PATCH('/attributes/{code}/options/{option}', { params: { path: { code: attribute, option: option.code } }, body: { links: edits } })),
-    onSuccess: () => { onSaved(); onClose(); notifications.show({ color: 'green', message: `Liens de « ${option.code} » enregistrés` }) },
+    mutationFn: () => unwrap(api.PATCH('/attributes/{code}/options/{option}', { params: { path: { code: attribute, option: option.code } }, body: {
+      ...(Object.keys(edits).length ? { links: edits } : {}),
+      // Les descriptions envoyées remplacent toutes les autres : celles des autres langues sont renvoyées telles quelles.
+      ...(describedChanged ? { descriptions: { ...option.descriptions, [locale]: description } } : {})
+    } })),
+    onSuccess: () => { onSaved(); onClose(); notifications.show({ color: 'green', message: `Valeur « ${option.code} » enregistrée` }) },
     onError: fail
   })
   return (
-    <Modal opened onClose={onClose} size="lg" title={<Text fw={600}>Liens de la valeur <Text span ff="monospace">{option.code}</Text></Text>}>
+    <Modal opened onClose={onClose} size="lg" title={<Text fw={600}>Valeur <Text span ff="monospace">{option.code}</Text></Text>}>
       <Stack>
-        <LinksEditor linkTypes={linkTypes} stored={option.links} edits={edits} locale={locale}
-          onChange={(type, codes) => setEdits({ ...edits, [type]: codes })} />
+        <Textarea label={`Description (${locale})`} autosize minRows={2} maxRows={6} value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
+        {linkTypes.length > 0 && (
+          <LinksEditor linkTypes={linkTypes} stored={option.links} edits={edits} locale={locale}
+            onChange={(type, codes) => setEdits({ ...edits, [type]: codes })} />
+        )}
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>Annuler</Button>
-          <Button loading={save.isPending} disabled={!Object.keys(edits).length} onClick={() => save.mutate()}>Enregistrer</Button>
+          <Button loading={save.isPending} disabled={!Object.keys(edits).length && !describedChanged} onClick={() => save.mutate()}>Enregistrer</Button>
         </Group>
       </Stack>
     </Modal>

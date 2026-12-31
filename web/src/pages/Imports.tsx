@@ -7,11 +7,12 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, raw, unwrap, type Import } from '../api/client'
 import { StatusBadge } from '../components/Status'
+import { KIND_NAMES } from './ImportDetail'
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 export function Imports() {
-  const [kind, setKind] = useState<'products' | 'categories'>('products')
+  const [kind, setKind] = useState<Import['kind']>('products')
   const [busy, setBusy] = useState(false)
   const navigate = useNavigate()
   const list = useQuery({ queryKey: ['imports'], queryFn: () => unwrap(api.GET('/imports')), refetchInterval: (q) => (q.state.data?.some((i) => i.status === 'running' || i.status === 'queued') ? 2000 : false) })
@@ -36,7 +37,7 @@ export function Imports() {
       <Card withBorder>
         <Stack>
           <SegmentedControl value={kind} onChange={(v) => setKind(v as typeof kind)} w="fit-content"
-            data={[{ value: 'products', label: 'Produits' }, { value: 'categories', label: 'Arborescence' }]} />
+            data={(Object.keys(KIND_NAMES) as Import['kind'][]).map((value) => ({ value, label: KIND_NAMES[value] }))} />
           <Dropzone onDrop={([f]) => f && upload(f)} loading={busy} multiple={false} maxSize={2 * 1024 ** 3}
             accept={{ 'text/csv': ['.csv', '.txt'], [XLSX]: ['.xlsx'] }}
             onReject={() => notifications.show({ color: 'red', message: 'Fichier CSV ou XLSX attendu' })}>
@@ -60,7 +61,7 @@ export function Imports() {
             <Table.Tr key={i.id}>
               <Table.Td><Anchor component={Link} to={`/imports/${i.id}`}>{i.id}</Anchor></Table.Td>
               <Table.Td>{i.fileName}</Table.Td>
-              <Table.Td>{i.kind === 'products' ? 'Produits' : 'Arborescence'}</Table.Td>
+              <Table.Td>{KIND_NAMES[i.kind]}</Table.Td>
               <Table.Td><StatusBadge status={i.status} dryRun={i.dryRun} /></Table.Td>
               <Table.Td><Text size="sm">{i.counts ? `${i.counts.created} créés, ${i.counts.updated} modifiés, ${i.counts.unchanged} inchangés, ${i.counts.failed} en erreur` : '—'}</Text></Table.Td>
               <Table.Td>{new Date(i.createdAt).toLocaleString('fr-FR')}</Table.Td>

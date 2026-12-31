@@ -480,8 +480,8 @@ test('liens sur les valeurs de liste : un type de valeur, puis des produits lié
     await edit.getByRole('button', { name: 'Enregistrer' }).click()
     await expect(page.getByText('Attribut enregistré')).toBeVisible()
     await page.getByRole('cell', { name: 'teinte_e2e', exact: true }).click()
-    await page.getByRole('button', { name: 'Liens de rouge' }).click()
-    const links = page.getByRole('dialog', { name: /Liens de la valeur/ })
+    await page.getByRole('button', { name: 'Détails de rouge' }).click()
+    const links = page.getByRole('dialog', { name: /^Valeur rouge/ })
     for (const code of ['SKU-00000003', 'SKU-00000004']) {
       await links.getByLabel('Code du produit à lier').fill(code)
       await links.getByRole('button', { name: 'Lier' }).click()
@@ -489,12 +489,40 @@ test('liens sur les valeurs de liste : un type de valeur, puis des produits lié
     }
     await shot(page, '20-liens-valeur')
     await links.getByRole('button', { name: 'Enregistrer' }).click()
-    await expect(page.getByText('Liens de « rouge » enregistrés')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Liens de rouge' })).toHaveText('2')
+    await expect(page.getByText('Valeur « rouge » enregistrée')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Détails de rouge' })).toHaveText('2')
     const options = await (await api(page, 'GET', '/attributes/teinte_e2e/options')).json()
     expect(options.map((o: { code: string; links: object }) => [o.code, o.links])).toEqual([['rouge', { phares: ['SKU-00000003', 'SKU-00000004'] }], ['bleu', {}]])
   } finally {
     await api(page, 'DELETE', '/attributes/teinte_e2e')
     await api(page, 'DELETE', '/document-types/teinte')
+  }
+})
+
+test('listes de valeurs : export CSV depuis le modèle, puis import d’une nouvelle valeur avec sa description', async ({ page }) => {
+  await login(page)
+  await page.getByRole('link', { name: 'Modèle' }).click()
+  await page.getByRole('button', { name: 'Exporter les listes' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'CSV' }).click()
+  const exported = readFileSync(await (await download).path(), 'utf8').replace('\uFEFF', '').split('\r\n')
+  expect(exported[0]).toMatch(/^attribute,code,.*label\[fr_FR\].*description\[fr_FR\]/)
+  expect(exported.some((l) => l.startsWith('color,'))).toBe(true)
+
+  try {
+    await page.getByRole('link', { name: 'Imports' }).click()
+    await page.getByText('Listes de valeurs', { exact: true }).click()
+    const file = `${state}/valeurs-e2e.csv`
+    writeFileSync(file, 'attribute_code;value_code;value_label-fr_FR;value_description-fr_FR\r\ncolor;e2e_turquoise;Turquoise;Bleu-vert lumineux\r\nprice;x;;\r\n')
+    await page.locator('input[type=file]').setInputFiles(file)
+    await expect(page.getByRole('heading', { name: 'valeurs-e2e.csv' })).toBeVisible()
+    await expect(page.getByText('Listes de valeurs · CSV')).toBeVisible()
+    await page.getByRole('button', { name: 'Importer', exact: true }).click()
+    await expect(page.getByText("« price » n'est pas une liste de valeurs")).toBeVisible()
+    await shot(page, '21-import-valeurs')
+    const options = await (await api(page, 'GET', '/attributes/color/options')).json()
+    expect(options.at(-1)).toMatchObject({ code: 'e2e_turquoise', labels: { fr_FR: 'Turquoise' }, descriptions: { fr_FR: 'Bleu-vert lumineux' } })
+  } finally {
+    await api(page, 'DELETE', '/attributes/color/options/e2e_turquoise')
   }
 })

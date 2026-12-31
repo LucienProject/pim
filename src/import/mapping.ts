@@ -5,13 +5,13 @@ import { MULTI_SEPARATOR } from '../exporter.ts'
 import { assertValue, type Attribute, type Model, type Value } from '../model.ts'
 import type { Cell } from './read.ts'
 
-export type Kind = 'products' | 'categories'
-export type Field = 'code' | 'type' | 'category' | 'parent' | 'position' | 'active' | 'ignore'
+export type Kind = 'products' | 'categories' | 'options'
+export type Field = 'code' | 'type' | 'category' | 'parent' | 'position' | 'active' | 'attribute' | 'ignore'
 /**
- * Cible d'une colonne : un champ, un libellé traduit (arborescence), un attribut (traduit ou non), ou un type
- * de lien (« link[visuels] » : codes des produits ou des médias liés, séparés par « | »).
+ * Cible d'une colonne : un champ, un libellé ou une description traduits (arborescence, listes de valeurs), un
+ * attribut (traduit ou non), ou un type de lien (« link[visuels] » : codes liés, séparés par « | »).
  */
-export type Target = { field: Field } | { field: 'label'; locale: string } | { attribute: string; locale?: string } | { link: string }
+export type Target = { field: Field } | { field: 'label' | 'description'; locale: string } | { attribute: string; locale?: string } | { link: string }
 export type Mapping = Record<string, Target>
 
 export type Options = {
@@ -29,8 +29,14 @@ export type Options = {
 const FIELDS: Record<Kind, Field[]> = {
   // parent et active : lignes de variantes (code du produit parent, état actif).
   products: ['code', 'type', 'category', 'parent', 'active', 'ignore'],
-  categories: ['code', 'parent', 'position', 'active', 'type', 'ignore']
+  categories: ['code', 'parent', 'position', 'active', 'type', 'ignore'],
+  // Une ligne par valeur : l'attribut liste, le code de la valeur.
+  options: ['attribute', 'code', 'ignore']
 }
+/** Noms de colonnes de l'ancien PIM (modèle predefined_value), pour reprendre ses fichiers tels quels. */
+const ALIASES: Partial<Record<Kind, Record<string, Field>>> = { options: { attribute_code: 'attribute', value_code: 'code' } }
+/** « value_label-fr_FR » : libellé ou description traduits, à la manière de l'ancien PIM. */
+const LEGACY_TEXT = /^value_(label|description)-(.+)$/
 /** « name[fr_FR] » : colonne traduite, comme dans nos exports. */
 const LOCALIZED = /^(.+)\[([^\]]+)\]$/
 
@@ -44,13 +50,20 @@ export function proposeMapping(model: Model, kind: Kind, header: string[]): { ma
     if (!column) continue
     const name = column.toLowerCase()
     const m = LOCALIZED.exec(name)
-    const field = FIELDS[kind].find((f) => f === name && f !== 'ignore')
+    const field = FIELDS[kind].find((f) => f === name && f !== 'ignore') ?? ALIASES[kind]?.[name]
+    const legacy = kind === 'options' ? LEGACY_TEXT.exec(name) : null
     if (field) mapping[column] = { field }
+    else if (legacy && locales.has(legacy[2]!)) mapping[column] = { field: legacy[1] as 'label' | 'description', locale: locales.get(legacy[2]!)!.code }
     else if (m?.[1] === 'link' && [...linkCodes(model, kind)].some((x) => x.toLowerCase() === m[2])) {
       mapping[column] = { link: [...linkCodes(model, kind)].find((x) => x.toLowerCase() === m[2])! }
     }
-    else if (kind === 'categories' && m?.[1] === 'label' && locales.has(m[2]!)) mapping[column] = { field: 'label', locale: locales.get(m[2]!)!.code }
-    else if (m && attributes.get(m[1]!)?.localizable && locales.has(m[2]!)) {
+    else if (kind !== 'products' && m?.[1] === 'label' && locales.has(m[2]!)) mapping[column] = { field: 'label', locale: locales.get(m[2]!)!.code }
+    else if (kind === 'options' && m?.[1] === 'description' && locales.has(m[2]!)) mapping[column] = { field: 'description', locale: locales.get(m[2]!)!.code }
+    else if (kind === 'options') {
+      // Une valeur de liste n'a pas d'attributs.
+      mapping[column] = { field: 'ignore' }
+      unknown.push(column)
+    } else if (m && attributes.get(m[1]!)?.localizable && locales.has(m[2]!)) {
       mapping[column] = { attribute: attributes.get(m[1]!)!.code, locale: locales.get(m[2]!)!.code }
     } else if (!m && attributes.has(name) && !attributes.get(name)!.localizable) mapping[column] = { attribute: attributes.get(name)!.code }
     else {
@@ -62,9 +75,9 @@ export function proposeMapping(model: Model, kind: Kind, header: string[]): { ma
 }
 
 /** Vérifie une correspondance saisie : colonnes du fichier, cibles existantes, colonne « code » unique et présente. */
-/** Codes des types de lien des types de produit, ou des types de nœud, selon l'import. */
+/** Codes des types de lien des types de produit, des types de nœud ou des types de valeur, selon l'import. */
 function linkCodes(model: Model, kind: Kind): Set<string> {
-  const wanted = kind === 'products' ? ['product', 'variant'] : ['category']
+  const wanted = { products: ['product', 'variant'], categories: ['category'], options: ['value'] }[kind]
   return new Set([...model.linkTypes.values()].filter((l) => wanted.includes(model.types.get(l.typeId)?.kind ?? '')).map((l) => l.code))
 }
 
@@ -85,15 +98,17 @@ export function checkMapping(model: Model, kind: Kind, header: string[], mapping
       if (!linkCodes(model, kind).has(target.link)) errors.push(`${column} : type de lien « ${target.link} » inconnu pour cet import`)
       key = `link|${target.link}`
     } else if ('attribute' in target) {
+      if (kind === 'options') { errors.push(`${column} : une valeur de liste n'a pas d'attributs`); continue }
       const a = model.byCode.attributes.get(target.attribute)
       if (!a) { errors.push(`${column} : attribut « ${target.attribute} » inconnu`); continue }
       if (a.localizable !== (target.locale !== undefined)) errors.push(`${column} : « ${a.code} » ${a.localizable ? 'demande une langue' : "n'est pas traduisible"}`)
       if (target.locale !== undefined && !model.byCode.locales.has(target.locale)) errors.push(`${column} : langue « ${target.locale} » inconnue`)
       key = `${a.code}|${target.locale ?? ''}`
-    } else if (target.field === 'label') {
-      if (kind !== 'categories') errors.push(`${column} : libellé réservé à l'arborescence`)
+    } else if (target.field === 'label' || target.field === 'description') {
+      if (target.field === 'label' && kind === 'products') errors.push(`${column} : libellé réservé à l'arborescence et aux listes de valeurs`)
+      if (target.field === 'description' && kind !== 'options') errors.push(`${column} : description réservée aux listes de valeurs`)
       if (!model.byCode.locales.has(target.locale)) errors.push(`${column} : langue « ${target.locale} » inconnue`)
-      key = `label|${target.locale}`
+      key = `${target.field}|${target.locale}`
     } else {
       if (!FIELDS[kind].includes(target.field)) errors.push(`${column} : champ « ${target.field} » inconnu pour cet import`)
       if (target.field === 'ignore') continue
@@ -103,6 +118,7 @@ export function checkMapping(model: Model, kind: Kind, header: string[], mapping
     used.set(key, column)
   }
   if (!used.has('code')) errors.push('aucune colonne ne donne le code')
+  if (kind === 'options' && !used.has('attribute')) errors.push("aucune colonne ne donne l'attribut")
   if (errors.length) throw new InvalidError(`correspondance invalide\n- ${errors.join('\n- ')}`)
 }
 

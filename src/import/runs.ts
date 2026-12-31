@@ -7,6 +7,7 @@ import { ConflictError, InvalidError, NotFoundError } from '../errors.ts'
 import { kickIndexing } from '../indexer.ts'
 import { loadModel } from '../model.ts'
 import { importCategories } from './categories.ts'
+import { importOptions } from './options.ts'
 import { checkMapping, checkOptions, loadOptionLabels, proposeMapping, type Kind, type Mapping, type Options } from './mapping.ts'
 import { parseRow, plan, writeBatch, type Outcome, type Parsed, type RowError } from './products.ts'
 import { detectCsv, formatOf, readSheet, type CsvFormat, type Format, type Row } from './read.ts'
@@ -130,6 +131,7 @@ export async function executeImport(t: Tenant, id: number): Promise<Counts | nul
     const sheet = await readSheet(fileOf(t, id, r.format), r.format, csvFormat(r.analysis, r.options))
     const rows: AsyncIterable<Row> = { [Symbol.asyncIterator]: () => sheet.rows }
     if (r.kind === 'products') await products(t, r, sheet.header, rows, report)
+    else if (r.kind === 'options') await valueLists(t, r, sheet.header, rows, report)
     else await categories(t, r, sheet.header, rows, report)
     await report.finish('done')
   } catch (e) {
@@ -272,6 +274,15 @@ async function products(t: Tenant, r: RunRow, header: string[], rows: AsyncItera
 
 async function categories(t: Tenant, r: RunRow, header: string[], rows: AsyncIterable<Row>, report: Report) {
   const result = await inBatch(t, r.dry_run, async (c) => importCategories(c, await loadModel(c), header, r.mapping, r.options, rows))
+  report.add(result.outcomes, result.errors)
+}
+
+async function valueLists(t: Tenant, r: RunRow, header: string[], rows: AsyncIterable<Row>, report: Report) {
+  const result = await inBatch(t, r.dry_run, async (c) => {
+    // Écriture du modèle : sous son verrou, et à partir du modèle lu après l'avoir pris.
+    await c.query(`SELECT pg_advisory_xact_lock(hashtext('pim.model'))`)
+    return importOptions(c, await loadModel(c), header, r.mapping, r.options, rows)
+  })
   report.add(result.outcomes, result.errors)
 }
 

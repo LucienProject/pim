@@ -66,6 +66,7 @@ export const ROUTES: Route[] = [
   { method: 'get', path: '/attributes/{code}', summary: 'Lire un attribut et ses types', tag: 'Modèle', responses: { 200: S.AttributeDetail, 404: S.ApiError } },
   { method: 'patch', path: '/attributes/{code}', summary: 'Modifier les libellés ou le caractère filtrable', tag: 'Modèle', body: S.AttributePatch, responses: { 200: S.AttributeDetail, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },
   { method: 'delete', path: '/attributes/{code}', summary: 'Supprimer un attribut (valeurs effacées en arrière-plan)', tag: 'Modèle', responses: { 204: null, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError } },
+  { method: 'get', path: '/value-lists/export', summary: 'Télécharger les listes de valeurs (format de leur import)', tag: 'Modèle', query: S.OptionExport, responses: { 200: 'csv', 404: S.ApiError, 422: S.ApiError } },
   { method: 'get', path: '/attributes/{code}/options', summary: "Valeurs d'une liste", tag: 'Modèle', responses: { 200: z.array(S.Option), 404: S.ApiError, 422: S.ApiError } },
   { method: 'post', path: '/attributes/{code}/options', summary: 'Ajouter une valeur à la liste', tag: 'Modèle', body: S.OptionCreate, responses: { 201: S.Option, 403: S.ApiError, 404: S.ApiError, 409: S.ApiError, 422: S.ApiError } },
   { method: 'patch', path: '/attributes/{code}/options/{option}', summary: 'Renommer ou déplacer une valeur', tag: 'Modèle', body: S.OptionPatch, responses: { 200: S.Option, 403: S.ApiError, 404: S.ApiError, 422: S.ApiError } },

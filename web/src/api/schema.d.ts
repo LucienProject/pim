@@ -458,6 +458,23 @@ export interface paths {
         patch: operations["patchAttributesBy_code"];
         trace?: never;
     };
+    "/value-lists/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Télécharger les listes de valeurs (format de leur import) */
+        get: operations["getValueListsExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attributes/{code}/options": {
         parameters: {
             query?: never;
@@ -1364,6 +1381,10 @@ export interface components {
             labels: {
                 [key: string]: string;
             };
+            /** @description description par code de langue */
+            descriptions: {
+                [key: string]: string;
+            };
             /** @description liens par type de lien du type de valeur de l'attribut */
             links: {
                 [key: string]: string[];
@@ -1375,6 +1396,10 @@ export interface components {
             labels?: {
                 [key: string]: string;
             };
+            /** @description description par code de langue */
+            descriptions?: {
+                [key: string]: string;
+            };
             position?: number;
             /** @description par type de lien : codes des produits ou des médias liés, dans l’ordre ; une liste remplace celle du type */
             links?: {
@@ -1384,6 +1409,10 @@ export interface components {
         OptionPatch: {
             /** @description libellé par code de langue */
             labels?: {
+                [key: string]: string;
+            };
+            /** @description remplacent toutes les descriptions */
+            descriptions?: {
                 [key: string]: string;
             };
             /** @description rang, 1 = première */
@@ -1486,7 +1515,7 @@ export interface components {
         Import: {
             id: number;
             /** @enum {string} */
-            kind: "products" | "categories";
+            kind: "products" | "categories" | "options";
             fileName: string;
             /** @enum {string} */
             format: "csv" | "xlsx";
@@ -1569,10 +1598,10 @@ export interface components {
         };
         ImportTarget: {
             /** @enum {string} */
-            field: "code" | "type" | "category" | "parent" | "position" | "active" | "ignore";
+            field: "code" | "type" | "category" | "parent" | "position" | "active" | "attribute" | "ignore";
         } | {
-            /** @constant */
-            field: "label";
+            /** @enum {string} */
+            field: "label" | "description";
             locale: string;
         } | {
             attribute: string;
@@ -3726,6 +3755,57 @@ export interface operations {
             };
         };
     };
+    getValueListsExport: {
+        parameters: {
+            query?: {
+                format?: "csv" | "xlsx";
+                attributes?: string;
+                locales?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fichier CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Non authentifié : session, jeton ou identifiants invalides */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Données ou règle refusées */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     getAttributesBy_codeOptions: {
         parameters: {
             query?: never;
@@ -5292,7 +5372,7 @@ export interface operations {
     postImports: {
         parameters: {
             query: {
-                kind?: "products" | "categories";
+                kind?: "products" | "categories" | "options";
                 name: string;
             };
             header?: never;

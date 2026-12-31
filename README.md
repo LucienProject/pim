@@ -237,7 +237,8 @@ Comme dans l'ancien PIM : listes de valeurs, groupes d'attributs, règles de val
   (`/v1/attributes/:code/options`). Les fiches stockent le code : renommer un libellé ne touche aucune
   fiche ; supprimer une valeur l'efface des fiches en arrière-plan (comme un attribut retiré), et la
   valeur ne peut pas revenir avant la fin de l'effacement. Une liste ne se traduit pas : ce sont les
-  libellés de ses valeurs qui le sont.
+  libellés de ses valeurs qui le sont. Chaque valeur a aussi une description par langue (migration 0013),
+  comme le value_description de l'ancien PIM.
 - **Choix multiple** : la valeur est une liste de codes (`["cuir", "coton"]`), sans doublon ; une liste
   vide efface la valeur. Dans l'index, chaque code est indexé : le filtre `eq` trouve les produits qui
   ont ce code parmi les leurs. Dans les CSV, les codes sont séparés par `|`, à l'export comme à l'import.
@@ -380,7 +381,7 @@ la tâche compte 2 tentatives, l'archive est complète (515 Mo, 500 000 produits
 
 ## Import CSV/Excel
 
-Produits ou arborescence interne, depuis un CSV (séparateur et encodage UTF-8/Windows-1252 détectés)
+Produits, arborescence interne ou listes de valeurs, depuis un CSV (séparateur et encodage UTF-8/Windows-1252 détectés)
 ou un XLSX (première feuille), lus en flux ([src/import/](src/import/)). Les colonnes suivent le format de
 nos exports : `code`, `type`, `category` (code ou chemin), `color`, `name[fr_FR]`. Un export se réimporte
 donc tel quel, sans rien changer.
@@ -412,6 +413,17 @@ curl -X POST -H "Authorization: Bearer pim_…" -H "Content-Type: text/csv" \
 - **Type définitif** : un fichier ne peut pas changer le type d'un produit existant.
 - **Arborescence** : fichier lu en entier (50 000 lignes au plus) et trié, parents avant enfants. Les
   boucles et les parents inconnus sont signalés ; chaque ligne a son point de sauvegarde.
+- **Listes de valeurs** (`kind=options`), comme le modèle « predefined_value » de l'ancien PIM : une ligne
+  par valeur, colonnes `attribute`, `code`, `label[<langue>]`, `description[<langue>]` et `link[<type>]`
+  (types de lien du type de valeur de la liste). Les noms de colonnes de l'ancien PIM (`attribute_code`,
+  `value_code`, `value_label-fr_FR`, `value_description-fr_FR`) sont reconnus. Une valeur absente est créée
+  en fin de liste, dans l'ordre du fichier ; une valeur existante est mise à jour, langue par langue ;
+  rien n'est supprimé. 200 000 lignes au plus, sous le verrou du modèle, un point de sauvegarde par
+  ligne. Mesuré sur `demo` : 20 000 valeurs créées en 19 s ; ses 17 900 valeurs réimportées (inchangées)
+  en 0,7 s.
+- **Export des listes** : `GET /v1/value-lists/export?format=csv|xlsx[&attributes=…][&locales=…]`
+  (bouton « Exporter les listes » de l'écran Modèle) rend toutes les listes au format de leur import, donc
+  réimportables sans changement ; 0,2 s pour les 17 900 valeurs de `demo`.
 - **Mesuré** sur le client de 500 000 produits × 30 langues : 200 000 chaussures, 9 attributs dont 3
   traduits en 2 langues (98 Mo de CSV). Réimport à l'identique (tout inchangé) 12 s, prix modifié sur
   chaque ligne 23 s, création dans un client vide 17 s, soit 9 000 à 17 000 lignes par seconde. Seules
@@ -489,6 +501,7 @@ Toutes les commandes acceptent `--tenant <code>` (par défaut `demo`).
 | `arborescence.csv` | Tous les nœuds, y compris vides : parent, chemin, position, libellés, nombre de produits |
 | `affectations.csv` | Nœud, produit, position, origine. Affectations directes : un parent n'inclut pas ses enfants |
 | `produits_<type>.jsonl` ou `.csv` | Chaque produit une seule fois, avec le chemin de son nœud interne (`category`), langue de repli appliquée |
+| `valeurs.csv` | Valeurs des listes exportées (les fichiers produits n'en portent que les codes) : libellés et descriptions dans les langues de l'export, liens. Même format que l'import des listes |
 | `differentiel.csv` | Dès le deuxième export : produits ajoutés, retirés ou modifiés |
 
 Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
@@ -532,12 +545,11 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   début, pas de là où il en était. La file n'a pas encore d'écran de suivi ni de purge des tâches
   terminées.
 - L'import ne crée pas d'attributs : une colonne inconnue est ignorée. Il est réservé au rôle admin.
-- Modèle enrichi : pas d'import ni d'export des listes de valeurs elles-mêmes ; la fiche charge la liste
+- Modèle enrichi : la fiche charge la liste
   de chaque attribut affiché (une requête par liste). L'ancien PIM ne range les attributs que dans les
   groupes du dernier niveau ; ici, tout niveau est permis.
 - Médias et liens : les médias n'ont ni attributs, ni classement, ni étiquettes ; les liens des nœuds et
-  des valeurs de liste n'ont pas d'historique, et ceux des valeurs ne s'importent ni ne s'exportent pas
-  encore (comme les listes elles-mêmes) ; à l'import, un produit lié doit exister ou figurer dans le même
+  des valeurs de liste n'ont pas d'historique ; à l'import, un produit lié doit exister ou figurer dans le même
   lot de 500 lignes ; les fichiers sont sur disque, à partager entre l'API et les workers ; supprimer un
   type de lien met à jour ses fiches dans la même transaction (lent s'il y en a beaucoup).
 - Interface : la liste de produits n'affiche que les codes (la recherche ne renvoie pas encore de

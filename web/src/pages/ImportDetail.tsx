@@ -10,8 +10,10 @@ import { StatusBadge } from '../components/Status'
 type Options = NonNullable<Import['options']>
 const FIELDS: Record<Import['kind'], [string, string][]> = {
   products: [['code', 'Code produit'], ['type', 'Type'], ['category', 'Nœud interne'], ['parent', 'Produit parent (variantes)'], ['active', 'Active (variantes)']],
-  categories: [['code', 'Code du nœud'], ['parent', 'Parent'], ['position', 'Position'], ['active', 'Actif'], ['type', 'Type du nœud'], ['label', 'Libellé']]
+  categories: [['code', 'Code du nœud'], ['parent', 'Parent'], ['position', 'Position'], ['active', 'Actif'], ['type', 'Type du nœud'], ['label', 'Libellé']],
+  options: [['attribute', 'Attribut (liste)'], ['code', 'Code de la valeur'], ['label', 'Libellé'], ['description', 'Description']]
 }
+export const KIND_NAMES: Record<Import['kind'], string> = { products: 'Produits', categories: 'Arborescence', options: 'Listes de valeurs' }
 
 /** Cible d'une colonne, décomposée pour l'écran : quoi (champ ou attribut) et, si besoin, la langue. */
 const what = (t: ImportTarget) => ('link' in t ? `link:${t.link}` : 'attribute' in t ? `attr:${t.attribute}` : t.field)
@@ -34,7 +36,8 @@ export function ImportDetail() {
 
   const byCode = useMemo(() => new Map(attributes.map((a) => [a.code, a])), [attributes])
   // Types de lien des types de produit et de variante (ou de nœud, selon l'import) : cibles possibles d'une colonne link[…].
-  const kindTypes = types.filter((x) => run.data?.kind === 'categories' ? x.kind === 'category' : (x.kind === 'product' || x.kind === 'variant'))
+  const wanted = { products: ['product', 'variant'], categories: ['category'], options: ['value'] }[run.data?.kind ?? 'products']
+  const kindTypes = types.filter((x) => wanted.includes(x.kind))
   const details = useQueries({ queries: kindTypes.map((x) => ({
     queryKey: ['document-type', x.code], staleTime: 5 * 60_000,
     queryFn: () => unwrap(api.GET('/document-types/{code}', { params: { path: { code: x.code } } }))
@@ -42,7 +45,8 @@ export function ImportDetail() {
   const linkCodes = [...new Set(details.flatMap((d) => d.data?.linkTypes.map((l) => l.code) ?? []))].sort()
   const targets = useMemo(() => run.data ? [
     { group: 'Champs', items: [{ value: 'ignore', label: 'Ignorer la colonne' }, ...FIELDS[run.data.kind].map(([value, label]) => ({ value, label }))] },
-    { group: 'Attributs', items: attributes.map((a) => ({ value: `attr:${a.code}`, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` })) },
+    // Une valeur de liste n'a pas d'attributs.
+    ...(run.data.kind === 'options' ? [] : [{ group: 'Attributs', items: attributes.map((a) => ({ value: `attr:${a.code}`, label: labelOf(a) === a.code ? a.code : `${labelOf(a)} (${a.code})` })) }]),
     ...(linkCodes.length ? [{ group: 'Liens (codes séparés par « | »)', items: linkCodes.map((code) => ({ value: `link:${code}`, label: `Liens ${code}` })) }] : [])
   ] : [], [attributes, run.data?.kind, linkCodes.join()])
 
@@ -76,7 +80,7 @@ export function ImportDetail() {
     else if (value?.startsWith('attr:')) {
       const a = byCode.get(value.slice(5))!
       t = a.localizable ? { attribute: a.code, locale: locale ?? locales[0]?.code ?? '' } : { attribute: a.code }
-    } else if (value === 'label') t = { field: 'label', locale: locale ?? locales[0]?.code ?? '' }
+    } else if (value === 'label' || value === 'description') t = { field: value, locale: locale ?? locales[0]?.code ?? '' }
     else if (value) t = { field: value as 'code' }
     setMapping({ ...mapping, [column]: t })
   }
@@ -90,7 +94,7 @@ export function ImportDetail() {
           <StatusBadge status={r.status} dryRun={r.dryRun} />
         </Group>
         <Text size="sm" c="dimmed">
-          {r.kind === 'products' ? 'Produits' : 'Arborescence'} · {r.format.toUpperCase()}
+          {KIND_NAMES[r.kind]} · {r.format.toUpperCase()}
           {r.analysis.separator && ` · séparateur « ${r.analysis.separator === '\t' ? 'tabulation' : r.analysis.separator} » · ${r.analysis.encoding}`}
         </Text>
       </div>
@@ -137,7 +141,7 @@ export function ImportDetail() {
                 {r.analysis.header.map((column, i) => {
                   const t = mapping[column] ?? { field: 'ignore' }
                   const value = what(t)
-                  const needsLocale = value === 'label' || (value.startsWith('attr:') && byCode.get(value.slice(5))?.localizable)
+                  const needsLocale = value === 'label' || value === 'description' || (value.startsWith('attr:') && byCode.get(value.slice(5))?.localizable)
                   return (
                     <Table.Tr key={column}>
                       <Table.Td ff="monospace" fz="sm">{column}</Table.Td>
@@ -167,11 +171,11 @@ export function ImportDetail() {
               <Select label="Cellules vides" disabled={running} allowDeselect={false} value={options.emptyValues ?? 'ignore'}
                 data={[{ value: 'ignore', label: 'Ne rien changer' }, { value: 'erase', label: 'Effacer la valeur' }]}
                 onChange={(v) => setOptions({ ...options, emptyValues: v as Options['emptyValues'] })} />
-              <Select label="Séparateur décimal" disabled={running} allowDeselect={false} value={options.decimalSeparator ?? '.'}
+              {r.kind !== 'options' && <><Select label="Séparateur décimal" disabled={running} allowDeselect={false} value={options.decimalSeparator ?? '.'}
                 data={[{ value: '.', label: 'Point (12.5)' }, { value: ',', label: 'Virgule (12,5)' }]}
                 onChange={(v) => setOptions({ ...options, decimalSeparator: v as Options['decimalSeparator'] })} />
               <Select label="Format des dates" disabled={running} allowDeselect={false} value={options.dateFormat ?? 'YYYY-MM-DD'}
-                data={['YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY']} onChange={(v) => setOptions({ ...options, dateFormat: v as Options['dateFormat'] })} />
+                data={['YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY']} onChange={(v) => setOptions({ ...options, dateFormat: v as Options['dateFormat'] })} /></>}
               {problem && <Alert color="red" title="Correspondance refusée"><Code block>{problem}</Code></Alert>}
               <Group grow mt="xs">
                 <Button variant="light" disabled={running} loading={start.isPending && start.variables} onClick={() => start.mutate(true)}>Vérifier</Button>
