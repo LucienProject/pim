@@ -7,6 +7,7 @@ import { CategoriesController } from './categories.controller.ts'
 import { ErrorFilter } from './errors.filter.ts'
 import { ExportsController } from './exports.controller.ts'
 import { ImportsController, UPLOAD_TYPES } from './imports.controller.ts'
+import type { Pim } from './context.ts'
 import { Jobs } from './jobs.ts'
 import { ModelController } from './model.controller.ts'
 import { ProductsController } from './products.controller.ts'
@@ -28,6 +29,12 @@ export async function createApp(): Promise<NestFastifyApplication> {
   app.setGlobalPrefix('v1')
   app.getHttpAdapter().getInstance().addHook('onRoute', (r: { method: string | string[]; url: string }) => {
     for (const method of [r.method].flat()) if (method !== 'HEAD') registeredRoutes.push({ method, url: r.url.replace(/^\/v1/, '') })
+  })
+  // Toute écriture réussie d'un client relance son indexation : la recherche suit en quelques dizaines de ms.
+  // Les tâches de fond (imports, purges) relancent la leur au fil de l'eau.
+  const jobs = app.get(Jobs)
+  app.getHttpAdapter().getInstance().addHook('onResponse', async (req: { method: string; pim?: Pim }, reply: { statusCode: number }) => {
+    if (req.method !== 'GET' && req.pim && reply.statusCode < 300) jobs.index(req.pim.tenant)
   })
   // Fichiers d'import : reçus en flux et écrits sur disque, jamais chargés en mémoire. 2 Go au plus.
   app.getHttpAdapter().getInstance().addContentTypeParser(UPLOAD_TYPES, { bodyLimit: 2 * 1024 ** 3 }, (_req, payload, done) => done(null, payload))

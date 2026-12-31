@@ -78,6 +78,11 @@ export async function directoryQuery<T extends pg.QueryResultRow>(text: string, 
   return (await directory.query<T>(text, params)).rows
 }
 
+/** Clients déjà ouverts par ce processus. */
+export async function openTenants(): Promise<Tenant[]> {
+  return (await Promise.allSettled(open.values())).flatMap((t) => (t.status === 'fulfilled' ? [t.value] : []))
+}
+
 /** Ferme tous les pools ouverts par ce processus. */
 export async function closeTenants(): Promise<void> {
   const tenants = await Promise.allSettled(open.values())

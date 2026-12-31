@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path'
 import type pg from 'pg'
 import { withTenant, type Tenant } from '../db.ts'
 import { ConflictError, InvalidError, NotFoundError } from '../errors.ts'
+import { kickIndexing } from '../indexer.ts'
 import { loadModel } from '../model.ts'
 import { importCategories } from './categories.ts'
 import { checkMapping, checkOptions, proposeMapping, type Kind, type Mapping, type Options } from './mapping.ts'
@@ -121,6 +122,9 @@ export async function executeImport(t: Tenant, id: number): Promise<Counts> {
   } catch (e) {
     await report.finish('failed', (e as Error).message)
     throw e
+  } finally {
+    // Les lignes déjà enregistrées sont indexées, même si l'import a échoué ensuite.
+    if (!r.dry_run) kickIndexing(t)
   }
   return report.counts
 }
@@ -232,6 +236,8 @@ async function products(t: Tenant, r: RunRow, header: string[], rows: AsyncItera
       }
     }
     await report.save()
+    // Les produits deviennent cherchables au fil de l'import, pas seulement à la fin.
+    if (!r.dry_run) kickIndexing(t)
   }
 
   for await (const row of rows) {

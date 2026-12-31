@@ -5,7 +5,6 @@ import {
   getDocumentType, listAttributes, listChannels, listDocumentTypes, listLocales, patchAttribute, patchDocumentType, patchLocale
 } from '../datamodel.ts'
 import type { Tenant } from '../db.ts'
-import { drainOutbox } from '../indexer.ts'
 import { listPurges, runPurges } from '../purge.ts'
 import { Ctx, Public, requireFullAccess, type Pim } from './context.ts'
 import { Jobs } from './jobs.ts'
@@ -98,9 +97,8 @@ export class ModelController {
   @Patch('attributes/:code')
   async patchAttribute(@Ctx() pim: Pim, @Param('code') code: string, @Body(new Zod(AttributePatch)) body: z.infer<typeof AttributePatch>) {
     requireFullAccess(pim)
-    const { attribute, reindexed } = await patchAttribute(pim.tenant, code, body)
-    if (reindexed) this.jobs.track(`${pim.tenant.code} : indexation`, drainOutbox(pim.tenant, Number.MAX_SAFE_INTEGER, 10 * 60_000))
-    return attribute
+    // Produits à réindexer si l'attribut devient (ou cesse d'être) filtrable : l'indexation suit la réponse.
+    return (await patchAttribute(pim.tenant, code, body)).attribute
   }
 
   @Delete('attributes/:code') @HttpCode(204)

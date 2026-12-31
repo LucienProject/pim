@@ -80,7 +80,6 @@ export async function reindex(t: Tenant, workers = 3, batch = 1000): Promise<num
 
 /** Traite l'outbox d'un client jusqu'au repère donné. Relançable : une entrée n'est effacée qu'après indexation. */
 export async function drainOutbox(t: Tenant, upTo = Number.MAX_SAFE_INTEGER, timeoutMs = 60_000): Promise<number> {
-  const model = await withTenant(t, loadModel)
   const deadline = Date.now() + timeoutMs
   let done = 0
   for (;;) {
@@ -88,6 +87,9 @@ export async function drainOutbox(t: Tenant, upTo = Number.MAX_SAFE_INTEGER, tim
       const { rows } = await c.query<{ id: number; product_id: number }>(
         'SELECT id, product_id FROM outbox WHERE id <= $1 ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED', [upTo])
       if (!rows.length) return 0
+      // Modèle relu à chaque lot (cache) : une entrée écrite avec un changement du modèle (attribut devenu
+      // filtrable) est indexée avec ce modèle-là, visible dans la même transaction que l'entrée.
+      const model = await loadModel(c)
       const ids = [...new Set(rows.map((r) => r.product_id))]
       const docs = await documents(c, model, ids)
       const found = new Set(docs.map((d) => d.product_id))
@@ -109,4 +111,44 @@ export async function drainOutbox(t: Tenant, upTo = Number.MAX_SAFE_INTEGER, tim
   }
   await es('POST', `/${t.index}/_refresh`)
   return done
+}
+
+const indexers = new Map<string, { again: boolean; done: Promise<number> }>()
+
+/**
+ * Indexe en tâche de fond les écritures en attente du client. Appelée après chaque écriture : un appel
+ * pendant qu'une passe tourne la relance à la fin au lieu d'en démarrer une seconde, si bien qu'une rafale
+ * d'écritures se regroupe en quelques passes. Rend le nombre d'entrées traitées.
+ */
+export function scheduleIndexing(t: Tenant): Promise<number> {
+  const running = indexers.get(t.database)
+  if (running) {
+    running.again = true
+    return running.done
+  }
+  const state = { again: false, done: Promise.resolve(0) }
+  state.done = (async () => {
+    let done = 0
+    try {
+      do {
+        state.again = false
+        done += await drainOutbox(t)
+      } while (state.again)
+    } finally {
+      indexers.delete(t.database)
+    }
+    return done
+  })()
+  indexers.set(t.database, state)
+  return state.done
+}
+
+/** Comme scheduleIndexing, sans attendre : un échec (Elasticsearch absent) est journalisé, l'outbox garde les entrées. */
+export function kickIndexing(t: Tenant): void {
+  scheduleIndexing(t).catch((e: Error) => console.warn(`client « ${t.code} » : indexation reportée (${e.message})`))
+}
+
+/** Une entrée attend-elle dans l'outbox ? Lecture légère, pour le balayage périodique. */
+export async function hasPendingIndexing(t: Tenant): Promise<boolean> {
+  return withTenant(t, async (c) => ((await c.query('SELECT 1 FROM outbox LIMIT 1')).rowCount ?? 0) > 0)
 }

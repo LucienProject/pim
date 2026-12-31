@@ -10,12 +10,14 @@ process.env.PIM_PREFIX = 'pimapi'
 const exportsDir = await mkdtemp(join(tmpdir(), 'pim-api-exports-'))
 process.env.PIM_EXPORTS = exportsDir
 process.env.PIM_IMPORTS = join(exportsDir, 'imports')
+process.env.PIM_SWEEP_MS = '200' // balayage de l'outbox rapproché, pour le tester
 // Chemin calculé : dist/ n'a pas de déclarations de types, on reprend celles des sources.
 const dist = (path: string) => import(new URL(`../dist/${path}`, import.meta.url).href)
 const { createApp, registeredRoutes } = await dist('api/app.js') as typeof import('../src/api/app.ts')
 const { openApiDocument, responsesOf, ROUTES } = await dist('api/openapi.js') as typeof import('../src/api/openapi.ts')
 const { withTenant } = await dist('db.js') as typeof import('../src/db.ts')
 const { reindex } = await dist('indexer.js') as typeof import('../src/indexer.ts')
+const { updateProduct } = await dist('products.js') as typeof import('../src/products.ts')
 const { categoryOf, productOf, seed } = await dist('seed.js') as typeof import('../src/seed.ts')
 const { createToken, revokeToken } = await dist('tokens.js') as typeof import('../src/tokens.ts')
 
@@ -279,6 +281,39 @@ test('import par l\'API : dépôt du fichier, correspondance, exécution en tâc
   assert.equal(json.status, 422)
   assert.equal((await call({ method: 'POST', url: '/imports?name=x.pdf', raw: 'x', type: 'text/csv' })).status, 422)
   assert.equal((await call({ method: 'POST', url: '/imports?name=x.csv', raw: file, type: 'text/csv', token: shoesOnly })).status, 403)
+})
+
+/** Attend que la recherche trouve `expected` produits ; rend le délai en ms. */
+async function searchable(filter: unknown, expected: number): Promise<number> {
+  const start = performance.now()
+  for (;;) {
+    const r = await call({ method: 'POST', url: '/products/search', body: { filter } })
+    if (r.body.total === expected) return performance.now() - start
+    if (performance.now() - start > 5000) assert.fail(`recherche : ${r.body.total} produit(s) au lieu de ${expected} après 5 s`)
+    await new Promise((r) => setTimeout(r, 10))
+  }
+}
+
+test("la recherche suit les écritures de l'API, sans indexation manuelle", async () => {
+  const fluo = { attr: 'color', op: 'eq', value: 'fluo' }
+  assert.equal((await call({ method: 'POST', url: '/products', body: { code: 'IDX-1', type: 'shoes', values: { color: 'fluo' } } })).status, 201)
+  const created = await searchable(fluo, 1)
+  assert.equal((await call({ method: 'PATCH', url: '/products/IDX-1', body: { values: { color: 'red' } } })).status, 200)
+  await searchable(fluo, 0)
+  assert.equal((await call({ method: 'PATCH', url: '/products/IDX-1', body: { values: { color: 'fluo' } } })).status, 200)
+  await searchable(fluo, 1)
+  assert.equal((await call({ method: 'DELETE', url: '/products/IDX-1' })).status, 204)
+  await searchable(fluo, 0)
+  assert.ok(created < 2000, `${created} ms`)
+})
+
+test('une écriture faite hors de l’API (CLI, autre instance) est rattrapée par le balayage', async () => {
+  const t = await (await dist('tenants.js') as typeof import('../src/tenants.ts')).openTenant('api')
+  const [p] = await withTenant(t, async (c) => (await c.query<{ id: number }>(
+    `SELECT id FROM product WHERE document_type_id = 1 ORDER BY id LIMIT 1`)).rows)
+  const colorId = await withTenant(t, async (c) => (await c.query<{ id: number }>(`SELECT id FROM attribute WHERE code = 'color'`)).rows[0]!.id)
+  await updateProduct(t, Number(p!.id), 'cli', [{ attributeId: colorId, value: 'balayage' }])
+  await searchable({ attr: 'color', op: 'eq', value: 'balayage' }, 1)
 })
 
 // En dernier : modifie le modèle partagé par les autres tests.

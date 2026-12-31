@@ -3,7 +3,7 @@
 // transaction. Une purge interrompue (redémarrage) reprend à son curseur au prochain lancement.
 import type pg from 'pg'
 import { withTenant, type Tenant } from './db.ts'
-import { drainOutbox } from './indexer.ts'
+import { scheduleIndexing } from './indexer.ts'
 import type { Value } from './model.ts'
 
 const BATCH = 1000
@@ -43,7 +43,7 @@ export function runPurges(t: Tenant): Promise<number> {
         state.again = false
         for (let purge = await next(t); purge; purge = await next(t)) touched += await process(t, purge)
       } while (state.again)
-      await drainOutbox(t, Number.MAX_SAFE_INTEGER, 10 * 60_000)
+      await scheduleIndexing(t)
     } finally {
       runners.delete(t.database)
     }

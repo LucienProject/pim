@@ -114,6 +114,14 @@ curl -H "Authorization: Bearer pim_…" localhost:3000/v1/products/SKU-00000005
   (y compris celles vérifiées en base : feuilles, plafonds, boucles), 409 pour un doublon ou un élément
   encore utilisé, 404 introuvable, 403 interdit, 401 sans jeton valide.
 - **Exports** : exécutés en tâche de fond dans le processus de l'API, fichiers dans `exports/<client>/`.
+- **Indexation** ([src/indexer.ts](src/indexer.ts)) : toute écriture réussie relance, après la réponse,
+  l'indexation des entrées de l'outbox du client. Les appels rapprochés se regroupent (une passe en cours
+  est relancée à sa fin, jamais doublée), le modèle est relu à chaque lot, et une passe se termine par un
+  rafraîchissement de l'index. Les imports et les purges indexent au fil de l'eau. Un balayage toutes les
+  10 s (`PIM_SWEEP_MS`) rattrape les écritures faites hors du processus (CLI, autre instance, arrêt
+  brutal) : l'outbox garde ses entrées tant qu'elles ne sont pas indexées. Sur le client de 500 000
+  produits, une modification est trouvée par la recherche 14 ms après l'envoi du `PATCH` (médiane ;
+  p95 20 ms, maximum 82 ms), et le `PATCH` lui-même ne ralentit pas (4 ms).
 
 Mesuré sur le client de 500 000 produits × 30 langues, serveur HTTP réel, appels successifs :
 
@@ -298,8 +306,6 @@ Options : `--format jsonl|csv`, `--lang fr_FR,en_US`, `--attributes name,color`.
   idempotentes, ce qui suffit tant qu'il reste une seule table.
 - Changer une langue de repli change les valeurs exportées sans changer la version des produits :
   l'export suivant doit être complet, et l'index doit être reconstruit (`index`).
-- L'API n'indexe pas elle-même ses écritures de produits : l'outbox est vidée par un export, une purge,
-  ou `node src/cli.ts drain`. Une modification n'apparaît donc pas tout de suite dans la recherche.
 - Il n'y a pas encore d'utilisateurs : l'appelant choisit le profil d'accès.
 - Les attributs des nœuds n'ont pas d'historique, et les médias attachés aux nœuds (comme dans l'ancien
   PIM) attendent la gestion des médias.
