@@ -3,10 +3,12 @@ import type { Attribute, Value } from '../api/client'
 import { labelOf, useOptions } from '../api/model'
 
 /** Saisie d'une valeur selon le type de l'attribut. `null` = pas de valeur (efface à l'enregistrement). */
-export function ValueInput({ attribute, value, onChange, label, locale = 'fr_FR' }: {
+export function ValueInput({ attribute, value, onChange, label, locale = 'fr_FR', size = 'xs', readOnly }: {
   attribute: Attribute; value: Value | null | undefined; onChange: (v: Value | null) => void; label?: string; locale?: string
+  /** xs dans les tableaux ; sm (32 px) dans les sections de la fiche, comme le PIM Quable. */
+  size?: 'xs' | 'sm'; readOnly?: boolean
 }) {
-  const common = { 'aria-label': label ?? attribute.code, size: 'xs' as const }
+  const common = { 'aria-label': label ?? attribute.code, size, disabled: readOnly }
   const r = attribute.rules
   switch (attribute.dataType) {
     case 'option':
@@ -30,7 +32,7 @@ export function ValueInput({ attribute, value, onChange, label, locale = 'fr_FR'
 
 /** Liste de valeurs : libellés dans la langue choisie ; une valeur absente de la liste (ancienne donnée) reste visible. */
 function ListInput({ attribute, value, onChange, common, locale }: {
-  attribute: Attribute; value: Value | null | undefined; onChange: (v: Value | null) => void; common: { 'aria-label': string; size: 'xs' }; locale: string
+  attribute: Attribute; value: Value | null | undefined; onChange: (v: Value | null) => void; common: { 'aria-label': string; size: 'xs' | 'sm'; disabled?: boolean }; locale: string
 }) {
   const { data: options = [] } = useOptions(attribute.code)
   const data = options.map((o) => ({ value: o.code, label: labelOf(o, locale) }))

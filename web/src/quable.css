@@ -299,3 +299,110 @@ body {
   border-top: 1px solid var(--q-border-secondary);
   color: var(--q-text-secondary);
 }
+
+/* Fiche produit, comme celle du PIM Quable (mesurée) : médias, code en italique bleu, onglets de niveau 1 en
+   « classeur » collés au contenu blanc, sous-onglets soulignés, sections titrées d'un filet bleu, panneau à droite. */
+.q-product-media {
+  position: relative;
+}
+.q-product-media__count {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 34px;
+  height: 34px;
+  padding: 8px 0 0 12px;
+  border-top-left-radius: 34px;
+  background: var(--q-color-gray-400);
+  color: #fff;
+  font-size: 12px;
+}
+.q-product-code {
+  margin: 0;
+  font-weight: 400;
+  font-size: 13px;
+  font-style: italic;
+  line-height: 20px;
+  color: var(--q-color-brand-600);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-product-tabs > .mantine-Tabs-list {
+  border-bottom: none;
+  gap: 4px;
+}
+.q-product-tabs > .mantine-Tabs-list > .mantine-Tabs-tab {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--q-text-tertiary);
+  border-radius: 4px 4px 0 0;
+  border: 1px solid transparent;
+  border-bottom: none;
+}
+.q-product-tabs > .mantine-Tabs-list > .mantine-Tabs-tab[data-active] {
+  color: var(--q-text-primary);
+  background: var(--q-bg-primary);
+  border-color: var(--q-border-secondary);
+}
+.q-product-tabs > .mantine-Tabs-panel {
+  background: var(--q-bg-primary);
+  border: 1px solid var(--q-border-secondary);
+  border-radius: 0 8px 8px 8px;
+  margin-top: -1px;
+}
+.q-product-subtabs .mantine-Tabs-list::before {
+  display: none;
+}
+.q-product-subtabs .mantine-Tabs-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  height: 36px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--q-text-primary);
+}
+.q-product-subtabs .mantine-Tabs-tab[data-active] {
+  color: var(--q-color-brand-600);
+  border-color: var(--q-color-brand-600);
+}
+.q-section-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--q-text-tertiary);
+  border-bottom: 1px solid var(--q-color-brand-500);
+}
+.q-field-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--q-text-secondary);
+}
+.q-side-panel {
+  width: 282px;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px 0 #10182808, 0 1px 3px 0 #10182814;
+}
+.q-side-panel .mantine-Accordion-item {
+  border-bottom: 1px solid var(--q-border-secondary);
+}
+.q-side-panel .mantine-Accordion-item:last-child {
+  border-bottom: none;
+}
+.q-side-panel__control {
+  height: 40px;
+  padding: 0 10px;
+  flex-direction: row-reverse;
+  gap: 8px;
+}
+.q-side-panel__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--q-text-secondary);
+}

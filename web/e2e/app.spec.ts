@@ -329,15 +329,16 @@ test('modèle enrichi : liste à choix multiple, groupe, complétude jusqu’à 
   // Une fiche à moitié remplie, complétée dans l'interface.
   expect((await api(page, 'POST', '/products', { code: 'PAN-1', type: 'paniers', values: { color: 'red' } })).status()).toBe(201)
   await page.goto('/products/PAN-1')
-  await expect(page.getByText('Web 50 %')).toBeVisible()
-  await page.getByText(/^Tous \(/).click() // la fiche montre d'abord les attributs renseignés
+  await expect(page.getByLabel('Complétude Web 50 %')).toBeVisible()
+  // Les groupes du modèle font la fiche : Fiche (onglet) › Détails (sous-onglet) › Composition (section).
+  await expect(page.getByRole('tab', { name: 'Fiche' })).toBeVisible()
   await expect(page.getByText('Composition', { exact: true })).toBeVisible()
   const matiere = page.getByRole('combobox', { name: 'matiere' })
   await matiere.click()
   await page.getByRole('option', { name: 'Cuir' }).click()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Enregistrer' }).click()
-  await expect(page.getByText('Web 100 %')).toBeVisible()
+  await expect(page.getByLabel('Complétude Web 100 %')).toBeVisible()
   await shot(page, '14-fiche-groupes')
 
   // La recherche filtre sur la complétude.
@@ -380,12 +381,14 @@ test('médias et liens : une image envoyée, liée à une fiche, et la complétu
 
   expect((await api(page, 'POST', '/products', { code: 'LAMPE-1', type: 'lampes' })).status()).toBe(201)
   await page.goto('/products/LAMPE-1')
-  await expect(page.getByText('Web 0 %')).toBeVisible()
+  await expect(page.getByLabel('Complétude Web 0 %')).toBeVisible()
+  // Chaque type de lien a son onglet dans la fiche, comme dans le PIM Quable.
+  await page.getByRole('tab', { name: /^Visuels/ }).click()
   await page.getByRole('button', { name: 'Ajouter un média' }).click()
   await page.getByLabel('Choisir lampe-neon').click()
   await page.getByRole('button', { name: 'Enregistrer' }).click()
-  await expect(page.getByText('Web 100 %')).toBeVisible()
-  await expect(page.getByRole('img', { name: 'lampe-neon' })).toBeVisible()
+  await expect(page.getByLabel('Complétude Web 100 %')).toBeVisible()
+  await expect(page.getByRole('img', { name: 'lampe-neon' }).first()).toBeVisible()
   await shot(page, '16-fiche-liens')
   expect((await (await api(page, 'GET', '/products/LAMPE-1')).json()).links).toEqual({ visuels: ['lampe-neon'] })
 
